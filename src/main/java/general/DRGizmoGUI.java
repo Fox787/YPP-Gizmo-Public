@@ -362,8 +362,11 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 		}
 
 		if (checkBoxAutoCopy.isSelected()) {
-			java.util.List<String> pieces = checkBoxCopyScanToVessel.isSelected()
-					? ActivityTracker.chatMessages(data, timed, checkBoxIgnoreAI.isSelected()) : java.util.List.of();
+			// Copy as /ve: a Den report gets the short per-station chat form (with rates); CI and Lair
+			// reports are the scan output as shown, with /ve in front.
+			java.util.List<String> pieces = !checkBoxCopyScanToVessel.isSelected() ? java.util.List.of()
+					: isDen ? ActivityTracker.chatMessages(data, timed, checkBoxIgnoreAI.isSelected())
+					: vesselPieces(dataString);
 			if (pieces.isEmpty()) {
 				pieces = new java.util.ArrayList<>();
 				if (dataString.length() <= ReportClipboard.CHAT_LIMIT) {
@@ -888,7 +891,8 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 		Map<String, Map<String, Double>> rates = sample == null ? null : ActivityTracker.rates(sample);
 		String scanText = formatScanOutput(first, rates);
 		if (checkBoxAutoCopy.isSelected() && checkBoxCopyScanToVessel.isSelected())
-			scanText = String.join("\n", ActivityTracker.chatMessages(first, sample, checkBoxIgnoreAI.isSelected()));
+			scanText = String.join("\n", RecordChecker.DEN.equals(mode)
+					? ActivityTracker.chatMessages(first, sample, checkBoxIgnoreAI.isSelected()) : vesselPieces(scanText));
 		updatePreview(scanPreview, scanText);
 
 		DRPersistantData reports = new DRPersistantData();
