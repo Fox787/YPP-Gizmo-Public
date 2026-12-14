@@ -25,7 +25,8 @@ final class WoodhallowTools {
 	private final TimeLeftWarnings timeLeftWarnings = new TimeLeftWarnings();
 	private final JCheckBox checkBoxRumbleBoard, checkBoxRumbleShorthand;
 	// Cursed Isles forage timer (Thalassa's), merc plank warning (PP_Timer's), and the rumble minute warning.
-	private final JCheckBox checkBoxPlankSound, checkBoxRumbleSound;
+	private final JCheckBox checkBoxPlankSound, checkBoxRumbleSound, checkBoxPurserSound;
+	private final PurserCheck purserCheck = new PurserCheck();
 	// The row next to the Scan button: the running timer on the left, the shorthand (or wolves left) on the right.
 	private final JCheckBox checkBoxExtendedDnav;
 	/** Where the timers go: TIMERS_TOP, TIMERS_BOTTOM or TIMERS_BOTH (pref "timerplace", top by default). */
@@ -143,8 +144,12 @@ final class WoodhallowTools {
 		addWarningMatrix(sounds, prefs);
 		checkBoxPlankSound = option(sounds, prefs, "CI: Plank reminder", "planksound", true);
 		HoverText.set(checkBoxPlankSound, "Repeat the spoken \"Plank swabbie\" reminder after forage while surplus mercs remain aboard.");
-		// Chat log: mercs and pirates leaving the vessel, for the plank check.
+		checkBoxPurserSound = option(sounds, prefs, "Purser manifest check", "pursersound", true);
+		HoverText.set(checkBoxPurserSound, "Play the game's whistle when the purser starts checking a manifest, so you know to answer.");
+		// Chat log: mercs and pirates leaving the vessel, for the plank check; the purser's manifest check.
 		clock.setOnLiveMessage(message -> {
+			if (purserCheck.due(message, System.currentTimeMillis()) && checkBoxPurserSound.isSelected())
+				Sounds.play(Sounds.PURSER);
 			rumbleClock.plank().chat(message);
 			rumbleClock.ciSwordfight().chat(message);
 		});
