@@ -25,7 +25,8 @@ final class WoodhallowTools {
 	private final TimeLeftWarnings timeLeftWarnings = new TimeLeftWarnings();
 	private final JCheckBox checkBoxRumbleBoard, checkBoxRumbleShorthand;
 	// Cursed Isles forage timer (Thalassa's), merc plank warning (PP_Timer's), and the rumble minute warning.
-	private final JCheckBox checkBoxPlankSound, checkBoxRumbleSound;
+	private final JCheckBox checkBoxPlankSound, checkBoxRumbleSound, checkBoxPurserSound;
+	private final PurserCheck purserCheck = new PurserCheck();
 	// The row next to the Scan button: the running timer on the left, the shorthand (or wolves left) on the right.
 	private final JCheckBox checkBoxExtendedDnav;
 	/** Where the timers go: TIMERS_TOP, TIMERS_BOTTOM or TIMERS_BOTH (pref "timerplace", top by default). */
@@ -143,8 +144,12 @@ final class WoodhallowTools {
 		addWarningMatrix(sounds, prefs);
 		checkBoxPlankSound = option(sounds, prefs, "CI: Plank reminder", "planksound", true);
 		HoverText.set(checkBoxPlankSound, "Repeat the spoken \"Plank swabbie\" reminder after forage while surplus mercs remain aboard.");
-		// Chat log: mercs and pirates leaving the vessel, for the plank check.
+		checkBoxPurserSound = option(sounds, prefs, "Purser manifest check", "pursersound", true);
+		HoverText.set(checkBoxPurserSound, "Play the game's whistle when the purser starts checking a manifest, so you know to answer.");
+		// Chat log: mercs and pirates leaving the vessel, for the plank check; the purser's manifest check.
 		clock.setOnLiveMessage(message -> {
+			if (purserCheck.due(message, System.currentTimeMillis()) && checkBoxPurserSound.isSelected())
+				Sounds.play(Sounds.PURSER);
 			rumbleClock.plank().chat(message);
 			rumbleClock.ciSwordfight().chat(message);
 		});
@@ -155,8 +160,38 @@ final class WoodhallowTools {
 		checkBoxExtendedDnav.addActionListener(ev -> rumbleForecast.setExtended(checkBoxExtendedDnav.isSelected()));
 		// About the Scan button's height (23 px at the usual 12 pt font).
 		Font font = scanTimer.getFont();
-		scanTimer.setFont(font.deriveFont(Font.BOLD, font.getSize2D() * 1.45f));
-		scanShorthand.setFont(font.deriveFont(Font.BOLD, font.getSize2D() * 1.45f));
+		scanFont = font.deriveFont(Font.BOLD, font.getSize2D() * 1.45f);
+		scanTimer.setFont(scanFont);
+		scanShorthand.setFont(scanFont);
+	}
+
+	/** The Scan row's text size when it fits; smaller when the window is too narrow (fitScanRow). */
+	private Font scanFont;
+	private String scanRowFittedFor = "";
+
+	/**
+	 * Shrinks the Scan row's timer and text together when the row is narrower than they need at the usual
+	 * size (a narrow window, or a long line like "Waiting for wolf count"), so nothing is cut off at the edge.
+	 */
+	private void fitScanRow() {
+		Container row = scanTimer.getParent();
+		if (row == null || row.getWidth() <= 0) return;
+		String key = row.getWidth() + "|" + scanTimer.getText() + "|" + scanShorthand.getText() + "|" + homunculi.actions().isVisible();
+		if (key.equals(scanRowFittedFor)) return;
+		scanRowFittedFor = key;
+		scanTimer.setFont(scanFont);
+		scanShorthand.setFont(scanFont);
+		row.invalidate();   // BoxLayout caches its sizes; a child's invalidate doesn't reach an already invalid row
+		int over = row.getPreferredSize().width - row.getWidth();
+		if (over > 0) {
+			int text = scanTimer.getPreferredSize().width + scanShorthand.getPreferredSize().width;
+			float scale = Math.max(0.5f, (text - over - 2) / (float) text);
+			Font smaller = scanFont.deriveFont(scanFont.getSize2D() * scale);
+			scanTimer.setFont(smaller);
+			scanShorthand.setFont(smaller);
+			row.invalidate();
+		}
+		((JComponent) row).revalidate();
 	}
 
 	/**
@@ -186,7 +221,7 @@ final class WoodhallowTools {
 		if (!timersBottom()) {
 			// Nothing.
 		} else if (plankAlert) {
-			left = plankText(toPlank);
+			left = PLANK_TEXT;
 			leftTip = "Surplus mercs still aboard for the next CI fray.";
 			leftColor = WARNING_RED;
 		} else if (elapsed >= 0) {
@@ -228,6 +263,7 @@ final class WoodhallowTools {
 		scanShorthand.setForeground(rightColor);
 		HoverText.set(scanTimer, leftTip);
 		HoverText.set(scanShorthand, rightTip);
+		fitScanRow();
 	}
 
 	static final String FORAGE_LABEL = "Forage", LAIR_ROUND_LABEL = "Haul";
@@ -239,7 +275,8 @@ final class WoodhallowTools {
 		return lairLeft > 0 && lairLeft <= StationClock.LAIR_ROUND_AFTER_FRAY_MS;
 	}
 
-	private static String plankText(int toPlank) { return "Plank " + toPlank + (toPlank == 1 ? " merc!" : " mercs!"); }
+	/** The plank alert: one short line, the counts are in its hover text. */
+	static final String PLANK_TEXT = "Plank Merc";
 
 	/**
 	 * The timers' place: the bar above the tabs (top), the Scan button's row (bottom), or both. Covers the
@@ -682,12 +719,13 @@ final class WoodhallowTools {
 		// once it ends, until the next fray starts, it fills the tab and the voice line repeats.
 		MercPlank plank = rumbleClock.plank();
 		int toPlank = elapsed < 0 && plank.betweenFrays() ? plank.toPlank() : 0;
+		// The alert always shows; the "CI: Plank reminder" option is just its voice line.
 		boolean plankAlert = toPlank > 0 && forageLeft < 0;
 		if (plankAlert && checkBoxPlankSound.isSelected() && now - plankPlayedAt >= PLANK_REPEAT_MS) {
 			plankPlayedAt = now;
 			Sounds.play(Sounds.PLANK);
 		}
-		String plankText = plankText(toPlank);
+		String plankText = PLANK_TEXT;
 		// The bar: the Cursed Isles forage (game log), else Woodhallow's stations (the client's countdown).
 		// The Scan row shows Woodhallow's normal stations in its Dnav branch (with wolves left), so it only
 		// takes the Den's final, Dnav-less lair period as a forage. Sounds: TimeLeftWarnings.
@@ -771,9 +809,9 @@ final class WoodhallowTools {
 		boolean red;
 		if (plankAlert) {
 			time = plankText;
-			detail = plank.pirates() + " pirates, " + plank.mercs() + " mercs";
+			detail = " ";
 			tip = plank.pirates() + " pirates and " + plank.mercs() + " mercs aboard; the next fray takes "
-					+ (plank.pirates() + plank.mercs() - toPlank);
+					+ (plank.pirates() + plank.mercs() - toPlank) + ", so plank " + toPlank + (toPlank == 1 ? " merc" : " mercs");
 			red = true;
 		} else {
 			time = clock((forageLeft + 999) / 1000);

@@ -17,6 +17,8 @@ import java.nio.file.StandardCopyOption;
  *                              sound (lead silence trimmed, faded out at the end)
  *   time_left_warning.wav      Thalassa's warning: 30 s left of stations or foraging, 15 s left of a lair round
  *   plank_swabbie.wav          the "plank swabbie" voice line
+ *   purser_check.wav           the purser is checking a manifest: the game's own navy whistle
+ *                              (media/yohoho/feedback/navy_whistle.ogg, converted to mono WAV)
  *
  * Gizmo runs inside the game's Java process, so a sound played here counts as the game's audio, and
  * Discord's "stream with sound" sends it to viewers. Discord captures the game's whole process tree, so
@@ -36,6 +38,8 @@ public final class Sounds {
 	public static final String PLANK = "plank_swabbie.wav", THIRTY_SECONDS = "time_left_warning.wav";
 	/** The lair's 15-seconds-left warning is the same sound as the 30-seconds-left one. */
 	public static final String LAIR_WARNING = THIRTY_SECONDS;
+	/** The purser's manifest check. For now the game's navy whistle; another sound can replace the file. */
+	public static final String PURSER = "purser_check.wav";
 
 	private Sounds() { }
 

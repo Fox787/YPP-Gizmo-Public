@@ -38,6 +38,23 @@ class OutputFormatTest {
     }
 
     @Test
+    void nonDenVesselCopyIsTheRegularScanOutputWithVeInFront(@TempDir Path folder) throws Exception {
+        try (GuiTestFixture fixture = new GuiTestFixture(folder)) {
+            SwingUtilities.invokeAndWait(() -> {
+                DRGizmoGUI gui = fixture.open();   // the Cursed Isles profile
+                JCheckBox scanCopy = field(gui, "checkBoxCopyScanToVessel", JCheckBox.class);
+                JTextArea scan = field(gui, "scanPreview", JTextArea.class);
+                field(gui, "checkBoxAutoCopy", JCheckBox.class).setSelected(true);
+                scanCopy.setSelected(false);
+                String regular = scan.getText();
+                scanCopy.setSelected(true);
+                assertEquals("/ve " + regular.replace("\r\n", "\n"), scan.getText().replace("\r\n", "\n"));
+                assertFalse(scan.getText().contains("(-)"), "no Den chat form outside the Den");
+            });
+        }
+    }
+
+    @Test
     void everyScanFormatCombinationKeepsFieldsOnThePlayersExistingRow() {
         DRGroupData report = report();
         Map<String, Map<String, Double>> rates = Map.of("Foraging", Map.of("Alice", 2.8, "Bob", 1.2));

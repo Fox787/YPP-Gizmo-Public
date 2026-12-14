@@ -130,6 +130,7 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 	private final List<RecordValueField> recordValueFields = new ArrayList<>();
 	private String logPirate; // Accessed by the log worker only.
 	private RunLog runLog;
+	private int seenBoardings;   // log polling thread only
 	private StationClock stationClock;
 	/** Auto scan for every activity (Den, CI, Lair) or none; off means scanning by hand. */
 	private JCheckBox checkBoxAutoScan;
@@ -227,6 +228,10 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 				GameLog.poll(now);
 				GameLog.Info game = GameLog.read();
 				if (game == null || game.pirate == null) return;
+				if (game.boardings != seenBoardings) {
+					seenBoardings = game.boardings;
+					if (game.boardings > 0) SwingUtilities.invokeLater(() -> trimRuns(game));
+				}
 				String setting = chatLogFolderSetting;   // the text field belongs to the event thread
 				Path folder = setting.isEmpty() ? null : Paths.get(setting);
 				if (!game.pirate.equals(logPirate)) {
@@ -248,6 +253,16 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 			@Override public void windowClosing(java.awt.event.WindowEvent event) { stop(); }
 			@Override public void windowClosed(java.awt.event.WindowEvent event) { stop(); }
 		});
+	}
+
+	/** The player boarded a vessel: keep only their newest saved runs. */
+	private void trimRuns(GameLog.Info game) {
+		if (runLog == null) return;
+		try {
+			runLog.trimRuns(game.pirate, game.ocean);
+		} catch (IOException | RuntimeException e) {
+			printStatus("Could not remove old run files: " + e.getMessage(), true);
+		}
 	}
 
 	/**
@@ -362,8 +377,11 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 		}
 
 		if (checkBoxAutoCopy.isSelected()) {
-			java.util.List<String> pieces = checkBoxCopyScanToVessel.isSelected()
-					? ActivityTracker.chatMessages(data, timed, checkBoxIgnoreAI.isSelected()) : java.util.List.of();
+			// Copy as /ve: a Den report gets the short per-station chat form (with rates); CI and Lair
+			// reports are the scan output as shown, with /ve in front.
+			java.util.List<String> pieces = !checkBoxCopyScanToVessel.isSelected() ? java.util.List.of()
+					: isDen ? ActivityTracker.chatMessages(data, timed, checkBoxIgnoreAI.isSelected())
+					: vesselPieces(dataString);
 			if (pieces.isEmpty()) {
 				pieces = new java.util.ArrayList<>();
 				if (dataString.length() <= ReportClipboard.CHAT_LIMIT) {
@@ -888,7 +906,8 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 		Map<String, Map<String, Double>> rates = sample == null ? null : ActivityTracker.rates(sample);
 		String scanText = formatScanOutput(first, rates);
 		if (checkBoxAutoCopy.isSelected() && checkBoxCopyScanToVessel.isSelected())
-			scanText = String.join("\n", ActivityTracker.chatMessages(first, sample, checkBoxIgnoreAI.isSelected()));
+			scanText = String.join("\n", RecordChecker.DEN.equals(mode)
+					? ActivityTracker.chatMessages(first, sample, checkBoxIgnoreAI.isSelected()) : vesselPieces(scanText));
 		updatePreview(scanPreview, scanText);
 
 		DRPersistantData reports = new DRPersistantData();
