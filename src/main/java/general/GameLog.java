@@ -25,6 +25,8 @@ public final class GameLog {
 		public String ocean;
 		public Long vesselId;
 		public String vesselName;
+		/** Times this log shows the player boarding a vessel (from land or from another vessel). */
+		public int boardings;
 	}
 
 	// "Client object Ozpin (o:..."; since 2026/11/18 the client writes "Ozpin$ (o:...", so allow marks after the name.
@@ -213,6 +215,7 @@ public final class GameLog {
 		copy.ocean = info.ocean;
 		copy.vesselId = info.vesselId;
 		copy.vesselName = info.vesselName;
+		copy.boardings = info.boardings;
 		return copy;
 	}
 
@@ -240,6 +243,7 @@ public final class GameLog {
 		else if ((m = VESSEL_CHANGE.matcher(line)).find()) {
 			long id = Long.parseLong(m.group(2));
 			if (id > 0) info.vesselId = id;
+			if (id > 0 && id != Long.parseLong(m.group(1))) info.boardings++;
 		} else if (line.contains("vessel=") && (m = VESSEL_NAME.matcher(line)).find()) {
 			names.put(Long.parseLong(m.group(2)), m.group(1).trim());
 		}
