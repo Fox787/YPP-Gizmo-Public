@@ -125,8 +125,8 @@ class BaronClockTest {
 		var sceneField = ActivityTracker.class.getDeclaredField("scene"); sceneField.setAccessible(true); sceneField.set(tracker, scene);
 		var poll = ActivityTracker.class.getDeclaredMethod("poll", long.class); poll.setAccessible(true);
 		for (long now = 10_000; now <= 230_000; now += 250) {
-			pirate.activity = now >= 20_000 && now < 60_000 || now >= 130_000 && now < 160_000 ? 55
-					: now >= 60_000 && now < 100_000 ? 31 : -1;
+			pirate.activity = now >= 20_000 && now < 60_000 || now >= 130_000 && now < 160_000 ? 51
+					: now >= 60_000 && now < 100_000 ? 42 : -1;
 			poll.invoke(tracker, now);
 			if (now == 70_000) assertEquals(BaronClock.Activity.RUMBLING, clock.baron().activities(now).get("Other"));
 			if (now == 120_000) assertEquals(BaronClock.Activity.WAITING, clock.baron().activities(now).get("Other"));
@@ -147,12 +147,48 @@ class BaronClockTest {
 		assertTrue(saved.contains("\"time_source\":\"scene_activity\""));
 	}
 
+	@Test void recordedEmeraldActivityNumbersGiveEveryHaulerTheirOwnRate() throws Exception {
+		var clock = new StationClock();
+		clock.message(OPEN, 1797542055000L);
+		try (var input = getClass().getResourceAsStream("/baron-activity-20261217.csv")) {
+			assertNotNull(input);
+			var lines = new String(input.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).lines().skip(1).toList();
+			for (String line : lines) {
+				String[] fields = line.split(",");
+				int code = Integer.parseInt(fields[1]);
+				long start = Long.parseLong(fields[2]), end = Long.parseLong(fields[3]);
+				for (long now = start; now < end; now += 250) clock.baron().observeScene(fields[0], code, now);
+				clock.baron().observeScene(fields[0], code, end);
+			}
+		}
+		clock.message(END, 1797542466000L);
+		var report = new DRGroupData(); report.setActivity(RecordChecker.DEN);
+		String[] pirates = {"Xioch", "Embargo", "Imalioncub", "Pandayay", "Historian"};
+		int[] scores = {29, 23, 20, 18, 18};
+		long[] hauling = {403608, 345282, 308333, 309325, 303291};
+		for (int i = 0; i < pirates.length; i++)
+			report.put("Treasure Haul", pirates[i], "Frenetic", new int[]{0, 0, scores[i]}, scores[i]);
+		var tracker = new ActivityTracker(null, clock);
+		tracker.report(report, 1797542467000L);
+		for (int i = 0; i < pirates.length; i++) {
+			var row = tracker.lastPeriod().rows.get(i);
+			assertEquals(hauling[i], row.ms, pirates[i]);
+			assertEquals(scores[i] * 60000.0 / hauling[i], ActivityTracker.rate(row), 1e-9, pirates[i]);
+			assertTrue(row.sceneHaul);
+		}
+		String saved = RunLog.toJson(tracker.lastPeriod(), "Jice", "Emerald", java.nio.file.Path.of("run.jsonl"), "woodhallow");
+		assertTrue(saved.contains("\"activity\":\"hauling\",\"activity_code\":51"));
+		assertTrue(saved.contains("\"activity\":\"rumbling\",\"activity_code\":42"));
+		assertFalse(saved.contains("\"activity\":\"unknown\""));
+		assertTrue(saved.contains("\"time_source\":\"scene_activity\""));
+	}
+
 	@Test void sceneGapsAndLateStartsLeaveCumulativeHaulRatesUnknown() {
 		for (boolean gap : new boolean[]{false, true}) {
 			var clock = new BaronClock(); clock.chat(OPEN, 10_000);
 			for (long now = gap ? 10_000 : 20_000; now <= 30_000; now += 250) {
 				if (gap && now > 15_000 && now < 20_000) continue;
-				clock.observeScene("Other", 55, now);
+				clock.observeScene("Other", 51, now);
 			}
 			clock.chat(END, 30_000);
 			assertEquals(0, clock.timing("Other", 30_000).ms());
@@ -162,7 +198,7 @@ class BaronClockTest {
 	@Test void leavingTheSceneStopsHaulingAndRemovesThePirateFromTheLiveList() {
 		var clock = new BaronClock(); clock.chat(OPEN, 10_000);
 		for (long now = 10_000; now <= 40_000; now += 250) {
-			if (now < 20_000 || now >= 30_000) clock.observeScene("Other", 55, now);
+			if (now < 20_000 || now >= 30_000) clock.observeScene("Other", 51, now);
 			clock.scenePoll(now < 20_000 || now >= 30_000 ? java.util.Set.of("Other") : java.util.Set.of(), now);
 			if (now == 25_000) assertTrue(clock.activities(now).isEmpty());
 		}
@@ -174,7 +210,7 @@ class BaronClockTest {
 	@Test void preservesDifferentUnknownNumbersAndTheirIntervalsForLaterMapping() {
 		var clock = new StationClock(); clock.message(OPEN, 10_000);
 		for (long now = 10_000; now <= 20_000; now += 250) {
-			clock.baron().observeScene("Other", now < 12_000 ? 137 : now < 14_000 ? 138 : 55, now);
+			clock.baron().observeScene("Other", now < 12_000 ? 137 : now < 14_000 ? 138 : 51, now);
 			if (now == 11_000) {
 				assertEquals(BaronClock.Activity.UNKNOWN, clock.baron().activities(now).get("Other"));
 				assertEquals(137, clock.baron().activityCodes(now).get("Other"));
@@ -198,7 +234,7 @@ class BaronClockTest {
 
 	@Test void zeroAndOtherUnmappedCodesAreNotCalledWaiting() {
 		var clock = new BaronClock(); clock.chat(OPEN, 10_000);
-		for (int code : new int[]{0, 3, -2, 1001}) {
+		for (int code : new int[]{0, 3, -2, 31, 55, 1001}) {
 			clock.observeScene("Other", code, 11_000);
 			assertEquals(BaronClock.Activity.UNKNOWN, clock.activities(11_000).get("Other"));
 			assertEquals(code, clock.activityCodes(11_000).get("Other"));
@@ -240,8 +276,8 @@ class BaronClockTest {
 					var tick = WoodhallowTools.class.getDeclaredMethod("updateRumble", long.class); tick.setAccessible(true);
 					var label = WoodhallowTools.class.getDeclaredField("baronStatus"); label.setAccessible(true);
 					var bottom = WoodhallowTools.class.getDeclaredField("scanTimer"); bottom.setAccessible(true);
-					clock.baron().observeScene("Jice", 31, 20_000);
-					clock.baron().observeScene("Other", 55, 20_000);
+					clock.baron().observeScene("Jice", 42, 20_000);
+					clock.baron().observeScene("Other", 51, 20_000);
 					clock.baron().observeScene("Idle", -1, 20_000);
 					clock.baron().observeScene("Mystery", 123, 20_000);
 					tick.invoke(tools, 20_000L);

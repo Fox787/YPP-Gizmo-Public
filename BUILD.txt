@@ -159,7 +159,7 @@ slots even before they have a published benchmark. Crew size counts every pirate
 TH claims list the haulers with their own contributions. Existing benchmarks alert live;
 empty slots retain the best result until the run ends, following the other DR record alerts.
 Your own haul time comes from puzzle entry/exit logs. Other pirates use the same scene polling as Dnav/forage:
-TH (activity 55), rumbling (31), and waiting are timed separately, including during a bout.
+TH (activity 51), rumbling (42), and waiting are timed separately, including during a bout.
 Only observed hauling counts towards TH minutes. Missing scene coverage leaves the rate
 unknown. The timer area lists the current states. Run files save champions, bout times and
 the activity timeline, with time_source set to scene_activity for scene-timed TH rows.

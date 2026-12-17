@@ -11,8 +11,9 @@ import java.util.regex.Pattern;
 final class BaronClock {
 	// Dec 14 Ice logs: result -> next champion announcement is 23-24 seconds.
 	static final long BETWEEN_BOUTS_MS = 24_000;
-	// Indices in the client's activity icon set: trident (haul), boxing glove (rumble).
-	static final int HAUL_ACTIVITY = 55, RUMBLE_ACTIVITY = 31;
+	// YoOccupantInfo.activity values, confirmed by the Dec 17 Emerald timeline and puzzle logs.
+	// These are activity codes, not indices in the client's activity icon set.
+	static final int HAUL_ACTIVITY = 51, RUMBLE_ACTIVITY = 42;
 	static final long SCENE_GAP_MS = 2_000;
 	enum Activity { HAULING, RUMBLING, WAITING, UNKNOWN }
 	record Visit(String pirate, Activity activity, Integer code, long start, long end) { }
