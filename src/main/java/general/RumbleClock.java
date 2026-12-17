@@ -35,6 +35,8 @@ public final class RumbleClock {
 	public MercPlank plank() { return plank; }
 
 	private final GameScene scene = new GameScene();
+	private BaronClock baron;
+	void setBaronClock(BaronClock clock) { baron = clock; }
 
 	/** The scene the client is in (Den / CI / Lair), from the same game log. */
 	GameScene scene() { return scene; }
@@ -53,10 +55,16 @@ public final class RumbleClock {
 	/** A report with no new game started this long after it is a final one. */
 	static final long NO_NEW_GAME_MS = 1_000;
 	private volatile long ciReportAt, finalReportAt;
+	private volatile long ciAutoScanEnd;
 	private long stopAskedAt, pendingReportAt;
 
 	/** When the client last showed a Cursed Isles forage period's duty report (game log time), 0 if none. */
 	public long lastCiReport() { return ciReportAt; }
+
+	/** Stable forage-period identity, including when its report was dismissed before it appeared. */
+	long ciAutoScanEnd() { return ciAutoScanEnd; }
+
+	private void clearCiAutoScan() { ciAutoScanEnd = 0; stopAskedAt = 0; }
 
 	/** When the client last showed a duty report with no new game after it (game log time), 0 if none. */
 	public long lastFinalReport() { return finalReportAt; }
@@ -80,6 +88,7 @@ public final class RumbleClock {
 		try {
 			Path newest = GameLog.activeLog();
 			if (newest == null) {
+				clearCiAutoScan();
 				ciSwordfight.reset();
 				file = null;
 				startedAt = 0;
@@ -87,6 +96,7 @@ public final class RumbleClock {
 				return;
 			}
 			if (!newest.equals(file)) {           // new session log: start at its end
+				clearCiAutoScan();
 				ciSwordfight.reset();
 				file = newest;
 				offset = Files.size(newest);
@@ -97,6 +107,7 @@ public final class RumbleClock {
 			}
 			long size = Files.size(file);
 			if (size < offset) {
+				clearCiAutoScan();
 				offset = 0;
 				startedAt = 0;
 			}
@@ -169,15 +180,23 @@ public final class RumbleClock {
 	private static final java.util.regex.Pattern FORAGE = java.util.regex.Pattern.compile("Stopping foraging in (\\d+) seconds");
 
 	void feed(String line, long now) {
+		if (baron != null) baron.gameLog(line, lineTime(line, now));
 		ciSwordfight.feed(line);
 		plank.feed(line);
+		if (line.contains("Disabling skirmish environment mod [mod=dark_seas]")) clearCiAutoScan();
 		if (line.contains("chat display for ")) {
+			clearCiAutoScan();
 			scene.feed(line, lineTime(line, now));
 			return;
 		}
 		if (line.contains("Stopping foraging in ")) {
 			var m = FORAGE.matcher(line);
-			if (m.find()) { forageEndsAt = lineTime(line, now) + (Long.parseLong(m.group(1)) + 1) * 1000; startedAt = 0; }
+			if (m.find()) {
+				forageEndsAt = lineTime(line, now) + (Long.parseLong(m.group(1)) + 1) * 1000;
+				ciAutoScanEnd = forageEndsAt;
+				stopAskedAt = 0;
+				startedAt = 0;
+			}
 			return;
 		}
 		if (line.contains("Displaying game over duty report.")) {
@@ -203,6 +222,8 @@ public final class RumbleClock {
 		var ready = READY.matcher(line);
 		if (ready.find()) {
 			String object = ready.group(1);
+			if (!"ForageObject".equals(object) && forageEndsAt != 0 && lineTime(line, now) < forageEndsAt)
+				clearCiAutoScan(); // The forage was interrupted before its period ended.
 			if ("BoxingObject".equals(object)) {
 				// Parlor rumbles are PvP: no fray timer or punch-size board for them.
 				if (startedAt == 0 && !scene.inBuilding()) startedAt = lineTime(line, now);

@@ -163,10 +163,16 @@ public final class RumbleBoard extends JComponent {
 		// Draw inside any border (e.g. a titled one).
 		Insets in = getInsets();
 		int w = getWidth() - in.left - in.right, hgt = getHeight() - in.top - in.bottom;
+		if (w <= 0 || hgt <= 0) { g.dispose(); return; }
 		g.translate(in.left, in.top);
 		g.setColor(BG);
 		g.fillRect(0, 0, w, hgt);
-		// Fill the space: 20 rows over the full height (at least the compact 9 px per row).
+		// Below the compact height, scale the entire board uniformly so all 20 rows fit.
+		// Centre the narrower drawing horizontally; keep the full-size layout when there is room.
+		double scale = Math.min(1.0, hgt / (double) (20 * ROW_H + 4));
+		g.translate(w * (1 - scale) / 2, 0);
+		g.scale(scale, scale);
+		// Fill taller spaces with larger rows; compact rows and labels shrink together above.
 		int rowH = Math.max(ROW_H, (hgt - 4) / 20);
 		float big = Math.max(9f, Math.min(16f, rowH * 0.8f)), small = Math.max(8f, Math.min(14f, rowH * 0.7f));
 		int left = (int) (big * 2.2f), barW = Math.max(40, w - left - 4);

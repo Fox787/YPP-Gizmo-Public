@@ -6,28 +6,28 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class DnavForecastTest {
 	@Test
-	void takesTheWorstOrderOfTheMoonsAfterABooch() {
-		assertEquals(375.0, DnavForecast.navPoints(new int[]{0, 0, 1}));
-		assertEquals(894.0, DnavForecast.navPoints(new int[]{0, 0, 2}));
+	void takesTheWorstOrderOfTheMoonsFromTheFixedOpening() {
+		assertEquals(213.0, DnavForecast.navPoints(new int[]{0, 0, 1}));
+		assertEquals(732.0, DnavForecast.navPoints(new int[]{0, 0, 2}));
 		// Two or more other moves: the worst order, each right after a triple.
-		assertEquals(1067.0, DnavForecast.navPoints(new int[]{1, 0, 2}), "a lone single comes last");
-		assertEquals(2105.0, DnavForecast.navPoints(new int[]{1, 0, 4}));
-		assertEquals(1990.0, DnavForecast.navPoints(new int[]{2, 0, 4}), "triple, single, triple, single, triple, triple");
-		assertEquals(1240.0, DnavForecast.navPoints(new int[]{0, 1, 2}));
+		assertEquals(905.0, DnavForecast.navPoints(new int[]{1, 0, 2}), "a lone single comes last");
+		assertEquals(1943.0, DnavForecast.navPoints(new int[]{1, 0, 4}));
+		assertEquals(1828.0, DnavForecast.navPoints(new int[]{2, 0, 4}), "triple, single, triple, single, triple, triple");
+		assertEquals(1078.0, DnavForecast.navPoints(new int[]{0, 1, 2}));
 	}
 
 	@Test
-	void tenTriplesMatchTheBoochOpeningPlan() {
+	void tenTriplesMatchTheFixedOpeningPlan() {
 		double points = DnavForecast.navPoints(new int[]{0, 0, 10});
-		assertEquals(5046.0, points);
+		assertEquals(4884.0, points);
 		assertEquals(DnavPlan.line(true, 10, false, 40, 12).points(), points);
 	}
 
 	@Test
-	void movesWithoutATripleStayOnTheBoochBoard() {
-		assertEquals(500.0, DnavForecast.navPoints(new int[]{0, 2}));
-		assertEquals(250.0, DnavForecast.navPoints(new int[]{2}));
-		assertEquals(250.0, DnavForecast.navPoints(new int[]{0, 1, 0}));
+	void movesWithoutATripleUse71Then125() {
+		assertEquals(392.0, DnavForecast.navPoints(new int[]{0, 2}));
+		assertEquals(196.0, DnavForecast.navPoints(new int[]{2}));
+		assertEquals(142.0, DnavForecast.navPoints(new int[]{0, 1, 0}));
 	}
 
 	@Test

@@ -78,17 +78,7 @@ public final class ActivityTracker {
 		self = name;
 	}
 
-	/** This client's last puzzle starts from the game log, oldest first (for the Dnav report). */
-	private final java.util.ArrayDeque<String> recentPuzzles = new java.util.ArrayDeque<>();
-
-	synchronized java.util.List<String> recentPuzzles() { return java.util.List.copyOf(recentPuzzles); }
-
 	void ownPuzzle(String object, long now) {
-		synchronized (this) {
-			recentPuzzles.addLast(java.time.LocalTime.ofInstant(java.time.Instant.ofEpochMilli(now), java.time.ZoneId.systemDefault())
-					+ "  " + object);
-			if (recentPuzzles.size() > 100) recentPuzzles.removeFirst();
-		}
 		int code = "NaviObject".equals(object) ? NAV : "ForageObject".equals(object) ? FORAGE : 0;
 		if (code != 0) recordStation(ownStations, code, now);
 	}
@@ -140,7 +130,7 @@ public final class ActivityTracker {
 				if (now - lastAtWoodhallow > ARRIVAL_GAP_MS && onArrival != null)
 					onArrival.accept(lastAtWoodhallow == 0);
 				lastAtWoodhallow = now;
-				if (fields.fraying() != null && fields.fraying().getBoolean(scene)) {
+				if ((clock == null || !clock.baron().active()) && fields.fraying() != null && fields.fraying().getBoolean(scene)) {
 					for (PirateState state : scenePirates.values()) state.showing = 0;
 					return;
 				}
@@ -148,6 +138,7 @@ public final class ActivityTracker {
 			// Only Woodhallow's occupants are read (other pirates' station switches, for their score per minute).
 			if (!den || now < sceneTrackingSince) return;
 			if (!(fields.occupants().get(scene) instanceof Iterable<?> occupants)) return;
+			Set<String> present = new HashSet<>();
 			for (Object info : occupants) {
 				if (info == null) continue;
 				OccupantFields occupant = OCCUPANT_FIELDS.get(info.getClass());
@@ -155,8 +146,12 @@ public final class ActivityTracker {
 				int code = ((Number) occupant.activity().get(info)).intValue();
 				if (occupant.username() == null) continue;
 				Object name = occupant.username().get(info);
-				if (name != null) observeSceneActivity(name.toString(), code, now);
+				if (name != null) {
+					present.add(name.toString());
+					observeSceneActivity(name.toString(), code, now);
+				}
 			}
+			if (clock != null) clock.baron().scenePoll(present, now);
 		} catch (ReflectiveOperationException | RuntimeException ignored) {
 			// A client update can rename fields. Leave timing unknown if an observation is missing.
 		}
@@ -213,6 +208,7 @@ public final class ActivityTracker {
 
 
 	void observeSceneActivity(String pirate, int code, long now) {
+		if (clock != null && now >= sceneTrackingSince) clock.baron().observeScene(pirate, code, now);
 		if (now < sceneTrackingSince || pirate.equalsIgnoreCase(self)) return;
 		if (code != NAV && code != FORAGE && code != 0) return;
 		if (code == 0 && !scenePirates.containsKey(pirate)) return;
@@ -272,7 +268,8 @@ public final class ActivityTracker {
 		public int score;
 		boolean woodhallowNav;
 		public boolean exact;
-		/** Dnav points the chat shows this pirate charted, when they were the only navigator; 0 if unknown. */
+		boolean sceneHaul;
+		/** Minimum Dnav points inferred from solo wolf clears or same-rating duty report order. */
 		double navFloor;
 		/** Time on the station; 0 if unknown. */
 		public long ms;
@@ -291,6 +288,8 @@ public final class ActivityTracker {
 	/** One scanned duty report (station period). */
 	public static final class Period {
 		public long start, end;
+		List<BaronClock.BoutTiming> baronBouts = List.of();
+		List<BaronClock.Visit> baronActivity = List.of();
 		/** True when the period came from the chat log's station messages. */
 		public boolean timedToTimer;
 		public final List<Row> rows = new ArrayList<>();
@@ -323,12 +322,20 @@ public final class ActivityTracker {
 	}
 
 	String report(DRGroupData dr, long now) {
+		boolean baronHaul = clock != null && clock.baron().start() > 0
+				&& RecordChecker.DEN.equals(RecordChecker.activityOf(dr)) && dr.data.containsKey("Treasure Haul");
 		StationClock.Period sp = clock == null ? null : clock.lastEnded(now);
-		String key = (sp == null ? "" : sp.start) + "|" + dr;
+		String key = (baronHaul ? "baron:" + clock.baron().start() : sp == null ? "" : sp.start) + "|" + dr;
 		if (key.equals(lastReportKey)) return lastReportText;
 
 		Period period = new Period();
-		if (sp != null && sp.start > lastStationStart) {
+		if (baronHaul) {
+			period.baronBouts = clock.baron().bouts();
+			period.baronActivity = clock.baron().visits();
+			period.start = clock.baron().start();
+			period.end = clock.baron().end() > 0 ? clock.baron().end() : now;
+			period.timedToTimer = true;
+		} else if (sp != null && sp.start > lastStationStart) {
 			period.start = sp.start;
 			period.end = Math.min(sp.end, now);
 			period.timedToTimer = true;
@@ -338,8 +345,8 @@ public final class ActivityTracker {
 			period.start = Math.max(lastEnd, now - 15 * 60_000L);
 			period.end = now;
 		}
-		period.end = Math.min(period.end, period.start + MAX_PERIOD_MS);
-		if (period.timedToTimer) {
+		if (!baronHaul) period.end = Math.min(period.end, period.start + MAX_PERIOD_MS);
+		if (period.timedToTimer && !baronHaul) {
 			long expected = clock.duration(sp);
 			if (Math.abs(period.end - period.start - expected) <= SNAP_MS) period.end = period.start + expected;
 		}
@@ -375,6 +382,12 @@ public final class ActivityTracker {
 				row.woodhallowNav = woodhallow && code == NAV;
 				row.ms = time;
 				row.exact = row.hasRate() && (singleStation || local);
+				if (baronHaul && "Treasure Haul".equals(station.getKey())) {
+					BaronClock.Timing timing = clock.baron().timing(name, now);
+					row.ms = timing.ms();
+					row.exact = timing.exact();
+					row.sceneHaul = !timing.exact();
+				}
 				period.rows.add(row);
 			}
 		}
@@ -383,6 +396,7 @@ public final class ActivityTracker {
 			double floor = clock.navFloor(sp);
 			for (Row row : period.rows) if (row.woodhallowNav) row.navFloor = floor;
 		}
+		applyNavOrderFloors(period);
 		lastEnd = period.end;
 		lastReportKey = key;
 		lastPeriod = period;
@@ -406,7 +420,7 @@ public final class ActivityTracker {
 			if (row.ms == 0) text.append("unknown");
 			else {
 				text.append(String.format(Locale.ROOT, "%.1fs", row.ms / 1000.0));
-				if (!row.exact) text.append(" (scene estimate)");
+				if (!row.exact) text.append(row.sceneHaul ? " (scene activity)" : " (scene estimate)");
 			}
 		}
 		return text.toString();
@@ -525,10 +539,25 @@ public final class ActivityTracker {
 		return out;
 	}
 
+	/** Woodhallow sorts by rating, then points: earlier rows in that rating cannot have fewer points. */
+	static void applyNavOrderFloors(Period period) {
+		Map<String, Double> floors = new HashMap<>();
+		for (int i = period.rows.size() - 1; i >= 0; i--) {
+			Row row = period.rows.get(i);
+			if (!row.woodhallowNav || row.rating == null || row.rating.isBlank()) continue;
+			row.navFloor = Math.max(row.navFloor, floors.getOrDefault(row.rating, 0.0));
+			floors.put(row.rating, navPoints(row));
+		}
+	}
+
+	static double navPoints(Row row) {
+		return Math.max(DnavForecast.navPoints(row.tokens), row.navFloor);
+	}
+
 	static double rate(Row r) {
 		if (!r.hasRate()) return -1;
 		double score = r.woodhallowNav
-				? Math.max(DnavForecast.navPoints(r.tokens), r.navFloor) / DnavForecast.POINTS_PER_SCORE : r.score;
+				? navPoints(r) / DnavForecast.POINTS_PER_SCORE : r.score;
 		return score / (r.ms / 60_000.0);
 	}
 

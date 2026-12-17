@@ -29,6 +29,8 @@ import java.util.regex.Pattern;
  * The chat log is read incrementally, like Thalassa's log_parser.
  */
 public final class StationClock {
+	private final BaronClock baron = new BaronClock();
+	BaronClock baron() { return baron; }
 
 	public static final class Period {
 		public long start;
@@ -177,6 +179,7 @@ public final class StationClock {
 	}
 
 	private synchronized void resetRun() {
+		baron.reset();
 		periods.clear();
 		inDen = false;
 		crew = fraysDone = frayDeaths = 0;
@@ -300,17 +303,8 @@ public final class StationClock {
 	private volatile java.util.function.BiConsumer<String, Long> onRecordArrival;
 	void setOnRecordArrival(java.util.function.BiConsumer<String, Long> listener) { onRecordArrival = listener; }
 
-	/** The last chat messages seen, oldest first (for the "That didn't work" Dnav report). */
-	private final java.util.ArrayDeque<String> recent = new java.util.ArrayDeque<>();
-	private static final int RECENT_MESSAGES = 600;
-	private static final java.time.format.DateTimeFormatter CLOCK = java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss");
-
-	synchronized java.util.List<String> recentMessages() { return java.util.List.copyOf(recent); }
-
 	synchronized void message(String msg, long now) {
-		recent.addLast(java.time.LocalTime.ofInstant(java.time.Instant.ofEpochMilli(now), java.time.ZoneId.systemDefault())
-				.format(CLOCK) + "  " + msg);
-		if (recent.size() > RECENT_MESSAGES) recent.removeFirst();
+		baron.chat(msg, now);
 		java.util.function.Consumer<String> live = onLiveMessage;
 		if (live != null && Math.abs(System.currentTimeMillis() - now) < 120_000) live.accept(msg);
 		trackLair(msg, now);
@@ -328,6 +322,8 @@ public final class StationClock {
 			if (listener != null && Math.abs(System.currentTimeMillis() - now) < 120_000) listener.accept(voyage, now);
 			return;
 		}
+		if (baron.active()) inDen = true;
+		if (baron.end() > 0) inDen = false;
 		ChatLog.Run entry = recordEntries.get(arrivalAt);
 		if (entry != null) entry.observe(msg, now);
 		Matcher sv = SURVIVORS.matcher(msg);

@@ -112,6 +112,8 @@ final class RecordSettingsLayout {
     }
 
     private static String shortLabel(VoyageRecords.Record record) {
+        if (VoyageRecords.TH_CHESTS.equals(record.kind)) return "TH dire chests / DR";
+        if (VoyageRecords.TH_SCORE.equals(record.kind)) return "TH score / DR";
         return VoyageRecords.recordLabel(record).replaceFirst("^(Most|Best) ", "")
                 .replace(", one pirate", "").replace("frays", "Frays")
                 .replace("in one entry", "/ entry").replace("in one duty report", "/ DR")

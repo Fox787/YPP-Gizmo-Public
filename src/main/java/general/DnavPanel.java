@@ -10,8 +10,8 @@ import java.util.Map;
  *   Wolves 10      Score 16
  *   Need   3.88    Now   -1.68
  *   Time   4:37    Left  -2:38
- *   Booch, 4 Trips          2:49   (these two lines only with the Dnav strategies option)
- *   Booch, 4 Trips, Single  3:01   (grey)
+ *   2:49 B, 4T      (these two lines only with the Dnav strategies option)
+ *   3:01 B, 4T, S   (grey)
  */
 public final class DnavPanel extends JPanel {
 
@@ -86,7 +86,7 @@ public final class DnavPanel extends JPanel {
 	private static void tip(String t, JLabel... ls) { for (JLabel l : ls) HoverText.set(l, t); }
 
 	/** Shows the forecast and up to two solo lines (line -> its time), fastest first. */
-	public void show(DnavForecast f, Map<String, String> strategies) {
+	void show(DnavForecast f, java.util.List<DnavPlan.Line> strategies) {
 		// Called every second: change nothing (so nothing repaints) unless the forecast did.
 		String key = f.nextFray + "|" + f.werewolves + "|" + f.needed + "|" + f.stationsMs + "|" + f.teamRate + "|" + f.clearMs
 				+ "|" + f.rawPack + "|" + f.odds + "|" + strategies;
@@ -117,12 +117,13 @@ public final class DnavPanel extends JPanel {
 			left.setText("-"); left.setForeground(normal);
 		}
 		int i = 0;
-		for (Map.Entry<String, String> e : strategies.entrySet()) {
+		for (DnavPlan.Line line : strategies) {
 			if (i > 1 || !extended) break;
-			strat[i].setText(e.getKey());
-			stratPct[i].setText(e.getValue());
-			HoverText.set(strat[i], i == 0 ? "Fastest solo plan for this crew and fray. Adjust move times under Options > Woodhallow > Dnav strategies."
-					: "Another fast solo line using the enabled moves");
+			strat[i].setText(line.compactName());
+			stratPct[i].setText(line.time());
+			HoverText.set(strat[i], line.name() + "\n" + DnavPlan.MOVE_KEY + "\n"
+					+ (i == 0 ? "Fastest solo plan. Adjust move times under Options > Woodhallow > Dnav strategies."
+					: "Another fast solo line using the enabled moves."));
 			HoverText.set(stratPct[i], "Estimated duration of the whole solo plan, using your configured move times.");
 			strat[i].setVisible(true); stratPct[i].setVisible(true);
 			i++;

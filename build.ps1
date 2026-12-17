@@ -1,6 +1,6 @@
 # Builds Gizmo.jar from src/ into dist/.
 # Usage:  powershell -ExecutionPolicy Bypass -File build.ps1 [-Jdk "C:\Program Files\Java\jdk-17"]
-# Copy dist\Gizmo.jar into "%LOCALAPPDATA%\Puzzle Pirates\app\" and use -javaagent:Gizmo.jar.
+# For existing clients, use install.ps1 to preserve the installed package and preferences.
 param(
     [string]$Jdk = $(if ($env:JAVA_HOME) { $env:JAVA_HOME } else { "C:\Program Files\Java\jdk-17" }),
     [ValidatePattern('^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$')]
@@ -65,3 +65,10 @@ $jar = Join-Path $dist "Gizmo.jar"
 & (Join-Path $Jdk "bin\jar.exe") cfm $jar $manifest -C $out .
 if ($LASTEXITCODE -ne 0) { throw "jar failed" }
 Write-Host "Built $jar"
+
+# A separate entry point for game runtimes that omit java.instrument.
+$clientLauncher = Join-Path $dist "GizmoClientLauncher.jar"
+$launcherClass = $PackageRoot.Replace('.', '/') + "/general/GizmoClientLauncher.class"
+& (Join-Path $Jdk "bin\jar.exe") cfe $clientLauncher "$PackageRoot.general.GizmoClientLauncher" -C $out $launcherClass
+if ($LASTEXITCODE -ne 0) { throw "Client launcher jar failed" }
+Write-Host "Built $clientLauncher"

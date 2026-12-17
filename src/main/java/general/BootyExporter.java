@@ -13,7 +13,7 @@ import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.function.Predicate;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -65,7 +65,7 @@ public final class BootyExporter {
 	}
 
 	public static Result export(BootyDivision division, Path textFolder) throws IOException {
-		return export(division, textFolder, gap -> false);
+		return export(division, textFolder, gap -> null);
 	}
 
 	static ChestGap chestGap(ChatLog.Segment chat) {
@@ -76,7 +76,7 @@ public final class BootyExporter {
 		return new ChestGap(chat.chestsOpened, (int) logged);
 	}
 
-	static synchronized Result export(BootyDivision division, Path textFolder, Predicate<ChestGap> addMissingRun)
+	static synchronized Result export(BootyDivision division, Path textFolder, Function<ChestGap, int[]> addMissingRun)
 			throws IOException {
 		Result result = new Result();
 		String ocean = division.ocean() == null ? "unknown" : division.ocean().toLowerCase(Locale.ROOT);
@@ -95,7 +95,7 @@ public final class BootyExporter {
 	}
 
 	private static void saveDivision(BootyDivision division, Path textFolder, Result result,
-									 Predicate<ChestGap> addMissingRun) throws IOException {
+									 Function<ChestGap, int[]> addMissingRun) throws IOException {
 		Path folder = result.jsonl.getParent();
 		String key = division.key();
 		String opened = division.chat == null || division.chat.openedAt == null ? null : division.chat.openedAt.toString();
@@ -119,17 +119,30 @@ public final class BootyExporter {
 			for (String reference : fields(old, "run_files"))
 				division.runFiles.add(folder.resolve(reference).normalize());
 			division.textFile = existingTextFile(old, textFolder);
-			if (exact || knownQuantity(division) <= knownQuantity(old)) {
+			division.additionalChests = additionalChests(old);
+			if (!exact && knownQuantity(division) <= knownQuantity(old)) {
 				result.duplicate = true;
-				if (exact && textFolder != null && division.textFile != null) writeTextCopy(division, result);
 				return;
 			}
-		} else {
-			ChestGap gap = chestGap(division.chat);
-			if (gap != null && addMissingRun.test(gap)) {
-				Path run = RunLog.writeUnobservedRun(folder, division, division.pirate(), gap.missing());
+		}
+		boolean added = false;
+		ChestGap gap = chestGap(division.chat);
+		if (division.additionalChests == null && gap != null) {
+			int[] tiers = addMissingRun.apply(gap);
+			if (tiers != null) {
+				if (tiers.length != 3 || java.util.Arrays.stream(tiers).anyMatch(n -> n < 0)
+						|| java.util.Arrays.stream(tiers).asLongStream().sum() != gap.missing())
+					throw new IllegalArgumentException("Chest tiers must add up to " + gap.missing());
+				division.additionalChests = tiers.clone();
+				Path run = RunLog.writeUnobservedRun(folder, division, division.pirate(), tiers);
 				if (!division.runFiles.contains(run)) division.runFiles.add(run);
+				added = true;
 			}
+		}
+		if (exact && !added) {
+			result.duplicate = true;
+			if (textFolder != null && division.textFile != null) writeTextCopy(division, result);
+			return;
 		}
 
 		boolean reserved = false;
@@ -238,6 +251,12 @@ public final class BootyExporter {
 	}
 
 	private static final Pattern NUMBERED = Pattern.compile("^(\\d+)\\.txt$");
+
+	private static int[] additionalChests(String json) {
+		Matcher tiers = Pattern.compile("\"additional_chests\":\\[(\\d+),(\\d+),(\\d+)\\]").matcher(json);
+		if (!tiers.find()) return null;
+		return new int[]{Integer.parseInt(tiers.group(1)), Integer.parseInt(tiers.group(2)), Integer.parseInt(tiers.group(3))};
+	}
 
 	/** One more than the highest N.txt already in folder. */
 	static int nextNumber(Path folder) throws IOException {

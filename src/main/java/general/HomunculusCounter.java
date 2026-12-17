@@ -7,8 +7,9 @@ import java.awt.event.MouseEvent;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import javax.swing.*;
+import javax.swing.plaf.basic.BasicButtonUI;
 
-/** Thalassa's sword-colour to drop-colour counter, fitted to Gizmo's timer area. */
+/** Thalassa's sword-colour to drop-colour counter, shown in Gizmo's Homs tab. */
 final class HomunculusCounter extends JPanel {
 	private static final String[] SWORDS = {"White", "Yellow", "Purple", "Orange", "Blue", "Red", "Green", "Black"};
 	private static final String[] DROPS = {"Blue", "Blue", "Green", "Green", "Red", "Red", "Yellow", "Yellow"};
@@ -16,6 +17,16 @@ final class HomunculusCounter extends JPanel {
 	private final int[] counts = new int[SWORDS.length];
 	private final JButton[] swords = new JButton[SWORDS.length];
 	private final Map<String, JLabel> drops = new LinkedHashMap<>();
+
+	/** The game's textured button UI ignores background colours; these colours carry game meaning. */
+	private static final class SwordButton extends JButton {
+		@Override public void updateUI() { setUI(new BasicButtonUI()); }
+
+		SwordButton() {
+			setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(Color.DARK_GRAY),
+					BorderFactory.createEmptyBorder(3, 3, 3, 3)));
+		}
+	}
 
 	HomunculusCounter() {
 		setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
@@ -27,23 +38,23 @@ final class HomunculusCounter extends JPanel {
 		for (JButton button : new JButton[]{copy, reset}) { button.setMargin(new Insets(1, 3, 1, 3)); actions.add(button); }
 		HoverText.set(copy, "Copy drop-colour totals as /ve text");
 		copy.addActionListener(event -> copy(null));
-		reset.addActionListener(event -> reset());
+		reset.addActionListener(event -> { reset(); copy(null); });
 		heading.add(actions, BorderLayout.EAST);
 		add(heading);
 		JPanel grid = new JPanel(new GridLayout(0, 2, 3, 2));
 		for (int i = 0; i < SWORDS.length; i++) {
 			final int index = i;
-			JButton button = swords[i] = new JButton();
+			JButton button = swords[i] = new SwordButton();
 			button.setMargin(new Insets(2, 2, 2, 2));
 			button.setBackground(new Color(COLOURS[i]));
 			button.setForeground(i == 0 || i == 1 || i == 3 ? Color.BLACK : Color.WHITE);
 			button.setOpaque(true);
 			button.setContentAreaFilled(true);
-			HoverText.set(button, SWORDS[i] + " sword → " + DROPS[i].toLowerCase() + " drops. Click +1; right-click −1; middle-click copies target.");
-			button.addActionListener(event -> adjust(index, 1));
+			HoverText.set(button, SWORDS[i] + " sword → " + DROPS[i].toLowerCase() + " drops. Click +1; right-click −1; both copy totals. Middle-click copies target.");
+			button.addActionListener(event -> { adjust(index, 1); copy(null); });
 			button.addMouseListener(new MouseAdapter() {
 				@Override public void mousePressed(MouseEvent event) {
-					if (SwingUtilities.isRightMouseButton(event)) adjust(index, -1);
+					if (SwingUtilities.isRightMouseButton(event)) { adjust(index, -1); copy(null); }
 					else if (SwingUtilities.isMiddleMouseButton(event)) copy(DROPS[index]);
 				}
 			});
@@ -51,14 +62,18 @@ final class HomunculusCounter extends JPanel {
 		}
 		add(grid);
 		JPanel totals = new JPanel(new GridLayout(1, 4, 2, 0));
-		for (String colour : new String[]{"Blue", "Green", "Red", "Yellow"}) {
+		for (int colourIndex : new int[]{4, 6, 5, 1}) { // Blue, Green, Red, Yellow
+			String colour = SWORDS[colourIndex];
 			JLabel label = new JLabel("", SwingConstants.CENTER);
+			label.setForeground(new Color(COLOURS[colourIndex]));
+			label.setFont(label.getFont().deriveFont(Font.BOLD));
+			HoverText.set(label, colour + " drops");
+			label.getAccessibleContext().setAccessibleName(colour + " drops");
 			drops.put(colour, label);
 			totals.add(label);
 		}
 		add(totals);
 		refresh();
-		setVisible(false);
 	}
 
 	void adjust(int index, int amount) { counts[index] = Math.max(0, counts[index] + amount); refresh(); }
@@ -86,6 +101,6 @@ final class HomunculusCounter extends JPanel {
 
 	private void refresh() {
 		for (int i = 0; i < counts.length; i++) swords[i].setText(SWORDS[i] + ": " + counts[i]);
-		totals().forEach((colour, count) -> drops.get(colour).setText(colour + ": " + count));
+		totals().forEach((colour, count) -> drops.get(colour).setText(Integer.toString(count)));
 	}
 }

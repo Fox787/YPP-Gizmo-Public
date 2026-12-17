@@ -12,26 +12,42 @@ import java.util.PriorityQueue;
  *   pack     = max(crew, 4) x 1.3^(fray - 1), not rounded
  *   total    = 200 points x pack x werewolf share (0.4 + 0.1 x fray)
  *   cleared  once less than half a werewolf (100 points) is left, so needed = total - 100
- * Boards are worth 71 to start, 125 after a Booch and 173 after a triple; a triple scores 3 x the
- * board, and a single (at the very end only) 1 x the board. Pieces broken on their own score nothing.
+ * Boards are worth 71 for the first scoring board, 125 after singles/doubles/Booches and 173 after
+ * a triple; a triple scores 3 x the board, and a single (at the very end only) 1 x the board. Pieces broken on their own score nothing.
  * Checked against a crew-of-4 test: the werewolf bar's percentages, and the werewolves left
  * (remaining / 200, rounded to the nearest), match these totals.
  *
- * Booch-donkey (worked out with Jared, 19 Nov 2026, and checked in a real Dnav): a Booch straight
- * into a x5 combo. The x5 always scores on the 125 board a Booch leaves (5 x 125 = 625) and leaves a
- * 4-2-1 board worth 173, like a triple. It can only come straight after a Booch, but a Booch-donkey can
- * come at any point and repeat, and triples can follow it. Since it scores the same wherever it goes
- * and every triple after one scores on 173, the fastest lines put the Booch-donkeys first.
+ * Triple, Bingo, Donkey and Vegas all score on the current board and leave a 173 board. A
+ * Booch cannot change the first scoring board. The first scoring move uses its starting time;
+ * later moves use their consecutive times. After scoring, a Booch leaves 125 and resets the next
+ * move to its starting time. Cascade singles never finish a line.
  */
 final class DnavPlan {
 	static final double POINTS_PER_WEREWOLF = 200;
 	static final int START_BOARD = 71, BOOCH_BOARD = 125, TRIPLE_BOARD = 173;
 	static final int BOOCH_SECONDS = 9;
-	static final int DONKEY_POINTS = 5 * BOOCH_BOARD;
 	/** Lines shown for each Dnav: the fastest few that differ in their moves. */
 	static final int LINES = 3;
+	static final String MOVE_KEY = "B = Booch; S = Single; CS = Cascade single; D = Double; T = Triple; "
+			+ "Bi = Bingo; Dk = Donkey; V = Vegas. A number repeats that move.";
 
 	private DnavPlan() { }
+
+	/** Independent times for each scoring move; a blank (-1) disables it in this column only. */
+	record MoveTimes(double single, double cascade, double doubles, double triple, double bingo, double donkey, double vegas) {
+		double seconds(Move move) {
+			return switch (move) {
+				case SINGLE -> single;
+				case CASCADE -> cascade;
+				case DOUBLE -> doubles;
+				case TRIPLE -> triple;
+				case BINGO -> bingo;
+				case DONKEY -> donkey;
+				case VEGAS -> vegas;
+				case BOOCH -> -1;
+			};
+		}
+	}
 
 	/** The pack before rounding: the wave's real size uses it as it is. */
 	static double pack(int crew, int fray) {
@@ -50,29 +66,56 @@ final class DnavPlan {
 	static double needed(int crew, int fray) { return total(crew, fray) - POINTS_PER_WEREWOLF / 2; }
 
 	/** One step of a line: what to do, when it's done (s from the start) and the points by then. */
-	record Step(String what, int seconds, int points) { }
+	record Step(String what, double seconds, int points) { }
 
 	/** A solo line with optional Booch combinations, scoring moves and a final single. */
 	record Line(boolean booch, int donkeys, int triples, int doubles, int bingos, int vegases,
-			boolean single, int seconds, int points, List<Step> steps) {
+			boolean single, double seconds, int points, List<Step> steps) {
 		String name() {
+			return name(false);
+		}
+
+		String compactName() {
+			return name(true);
+		}
+
+		private String name(boolean compact) {
 			List<String> parts = new ArrayList<>();
 			String previous = null;
 			int count = 0;
 			for (Step step : steps) {
 				String move = step.what().replaceFirst(" \\d+$", "");
-				if (!move.equals(previous) && previous != null) { parts.add(moveName(previous, count)); count = 0; }
+				if (!move.equals(previous) && previous != null) { parts.add(moveName(previous, count, compact)); count = 0; }
 				previous = move;
 				count++;
 			}
-			if (previous != null) parts.add(moveName(previous, count));
+			if (previous != null) parts.add(moveName(previous, count, compact));
 			return String.join(", ", parts);
 		}
 
-		String time() { return String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60); }
+		String time() {
+			long rounded = Math.round(seconds);
+			return String.format(Locale.ROOT, "%d:%02d", rounded / 60, rounded % 60);
+		}
 	}
 
-	private static String moveName(String move, int count) {
+	private static String moveName(String move, int count, boolean compact) {
+		if (compact) {
+			String label = switch (move) {
+				case "Booch" -> "B";
+				case "Single" -> "S";
+				case "Cascade single" -> "CS";
+				case "Double" -> "D";
+				case "Triple" -> "T";
+				case "Bingo" -> "Bi";
+				case "Donkey" -> "Dk";
+				case "Vegas" -> "V";
+				case "Booch-donkey" -> "B-Dk";
+				case "Booch-Vegas" -> "B-V";
+				default -> move;
+			};
+			return (count == 1 ? "" : count) + label;
+		}
 		if (move.equals("Single") || move.equals("Booch")) return move;
 		if (move.startsWith("Booch-") && count == 1) return move;
 		String label = move.equals("Triple") ? "Trip" : move;
@@ -97,12 +140,12 @@ final class DnavPlan {
 		int board = START_BOARD, points = 0, t = 0;
 		for (int i = 0; i < donkeys; i++) {
 			t += BOOCH_SECONDS + donkeySeconds;
-			points += DONKEY_POINTS;
+			points += 5 * (points == 0 ? START_BOARD : BOOCH_BOARD);
 			board = TRIPLE_BOARD;
 			steps.add(new Step(donkeys == 1 ? "Booch-donkey" : "Booch-donkey " + (i + 1), t, points));
 		}
 		boolean opening = booch && donkeys == 0;
-		if (opening) { t += BOOCH_SECONDS; board = BOOCH_BOARD; steps.add(new Step("Booch", t, points)); }
+		if (opening) { t += BOOCH_SECONDS; steps.add(new Step("Booch", t, points)); }
 		for (int i = 0; i < triples; i++) {
 			points += 3 * board;
 			t += tripleSeconds;
@@ -133,7 +176,7 @@ final class DnavPlan {
 		return options(needed, tripleSeconds, singleSeconds, donkeySeconds, doubleSeconds, -1, -1);
 	}
 
-	/** Bingo works on the current board; Donkey and Vegas each include their own preceding Booch. */
+	/** Every combo scores on the current board; the first scoring board is always 71. */
 	static List<Line> options(double needed, int tripleSeconds, int singleSeconds, int donkeySeconds,
 			int doubleSeconds, int bingoSeconds, int vegasSeconds) {
 		return options(needed, tripleSeconds, singleSeconds, donkeySeconds, doubleSeconds, bingoSeconds, vegasSeconds, BOOCH_SECONDS);
@@ -151,44 +194,49 @@ final class DnavPlan {
 	 */
 	static List<Line> options(double needed, int tripleSeconds, int singleSeconds, int donkeySeconds,
 			int doubleSeconds, int bingoSeconds, int vegasSeconds, int boochSeconds, int cascadeSeconds) {
+		MoveTimes times = new MoveTimes(singleSeconds, cascadeSeconds, doubleSeconds, tripleSeconds,
+				bingoSeconds, donkeySeconds, vegasSeconds);
+		return options(needed, times, times, boochSeconds);
+	}
+
+	static List<Line> options(double needed, MoveTimes starting, MoveTimes consecutive, double boochSeconds) {
 		if (!Double.isFinite(needed) || needed <= 0) return List.of();
-		// In Move order; BOOCH (index 6) is never a move here.
-		int[] times = {singleSeconds, doubleSeconds, tripleSeconds, bingoSeconds, donkeySeconds, vegasSeconds, 0, cascadeSeconds};
 		var queue = new PriorityQueue<Search>((a, b) -> a.seconds != b.seconds
-				? Integer.compare(a.seconds, b.seconds) : Integer.compare(b.points, a.points));
-		Map<SearchKey, Integer> fastest = new HashMap<>();
-		Search start = new Search(START_BOARD, 0, 0, false, false, null, null);
+				? Double.compare(a.seconds, b.seconds) : Integer.compare(b.points, a.points));
+		Map<SearchKey, Double> fastest = new HashMap<>();
+		Search start = new Search(START_BOARD, 0, 0, false, null, null);
 		queue.add(start);
-		if (boochSeconds > 0) queue.add(new Search(BOOCH_BOARD, 0, boochSeconds, true, false, start, Move.BOOCH));
-		// The three fastest lines that differ in their moves (a cascade single counts as a single).
+		// Cascade singles build the next board and cannot finish a line.
 		List<Search> best = new ArrayList<>();
 		java.util.Set<String> mixes = new java.util.HashSet<>();
 		while (!queue.isEmpty() && best.size() < LINES) {
 			Search current = queue.remove();
-			SearchKey key = new SearchKey(current.board, current.points, current.booch, current.special);
-			Integer seen = fastest.get(key);
-			if (seen != null && seen < current.seconds) continue;
 			if (current.points >= needed) {
 				if (mixes.add(current.mix())) best.add(current);
 				continue;
 			}
+			SearchKey key = current.key();
+			Double seen = fastest.get(key);
+			if (seen != null && seen < current.seconds) continue;
+			MoveTimes times = current.starting() ? starting : consecutive;
 			for (Move move : Move.values()) {
-				if (move == Move.BOOCH || times[move.ordinal()] <= 0) continue;
-				boolean needsBooch = move == Move.DONKEY || move == Move.VEGAS;
-				if (needsBooch && boochSeconds <= 0) continue;
-				int points = current.points + move.multiplier * (needsBooch ? BOOCH_BOARD : current.board);
+				if (move == Move.BOOCH && (current.points == 0 || current.move == Move.BOOCH)) continue;
+				double duration = move == Move.BOOCH ? boochSeconds : times.seconds(move);
+				if (!Double.isFinite(duration) || duration <= 0) continue;
+				int points = current.points + move.multiplier * current.board;
 				if (move == Move.SINGLE && points < needed) continue; // singles finish the line
-				int seconds = current.seconds + times[move.ordinal()] + (needsBooch ? boochSeconds : 0);
-				Search next = new Search(move.board, points, seconds, current.booch,
-						current.special || needsBooch, current, move);
-				SearchKey nextKey = new SearchKey(next.board, next.points, next.booch, next.special);
-				Integer previous = fastest.get(nextKey);
+				if (move == Move.CASCADE && points >= needed) continue;
+				double seconds = current.seconds + duration;
+				Search next = new Search(move.board, points, seconds, current.booch || move == Move.BOOCH, current, move);
+				if (points >= needed) { queue.add(next); continue; }
+				SearchKey nextKey = next.key();
+				Double previous = fastest.get(nextKey);
 				if (previous == null || seconds < previous) { fastest.put(nextKey, seconds); queue.add(next); }
 			}
 		}
 		List<Line> lines = new ArrayList<>();
 		for (Search result : best) lines.add(result.line());
-		lines.sort(java.util.Comparator.comparingInt(Line::seconds).thenComparing(
+		lines.sort(java.util.Comparator.comparingDouble(Line::seconds).thenComparing(
 				java.util.Comparator.comparingInt(Line::points).reversed()));
 		return List.copyOf(lines);
 	}
@@ -196,20 +244,22 @@ final class DnavPlan {
 	private enum Move {
 		SINGLE(1, BOOCH_BOARD, "Single"), DOUBLE(2, BOOCH_BOARD, "Double"),
 		TRIPLE(3, TRIPLE_BOARD, "Triple"), BINGO(4, TRIPLE_BOARD, "Bingo"),
-		DONKEY(5, TRIPLE_BOARD, "Booch-donkey"), VEGAS(6, TRIPLE_BOARD, "Booch-Vegas"),
+		DONKEY(5, TRIPLE_BOARD, "Donkey"), VEGAS(6, TRIPLE_BOARD, "Vegas"),
 		BOOCH(0, BOOCH_BOARD, "Booch"), CASCADE(1, BOOCH_BOARD, "Cascade single");
 		final int multiplier, board;
 		final String label;
 		Move(int multiplier, int board, String label) { this.multiplier = multiplier; this.board = board; this.label = label; }
 	}
 
-	private record SearchKey(int board, int points, boolean booch, boolean special) { }
-	private record Search(int board, int points, int seconds, boolean booch, boolean special, Search previous, Move move) {
-		/** How many of each move, Booches aside, with a cascade single counted as a single. */
+	private record SearchKey(int board, int points, boolean booch, boolean starting) { }
+	private record Search(int board, int points, double seconds, boolean booch, Search previous, Move move) {
+		boolean starting() { return points == 0 || move == Move.BOOCH; }
+		SearchKey key() { return new SearchKey(board, points, booch, starting()); }
+		/** How many of each move, Booches aside. */
 		String mix() {
 			int[] counts = new int[Move.values().length];
 			for (Search node = this; node.previous != null; node = node.previous)
-				if (node.move != Move.BOOCH) counts[(node.move == Move.CASCADE ? Move.SINGLE : node.move).ordinal()]++;
+				if (node.move != Move.BOOCH) counts[node.move.ordinal()]++;
 			return java.util.Arrays.toString(counts);
 		}
 		Line line() {

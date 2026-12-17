@@ -30,12 +30,14 @@ import java.util.regex.Pattern;
  *
  * One file per run under the data folder, in &lt;ocean&gt;/runs/run_&lt;start&gt;_&lt;pirate&gt;.jsonl, one JSON line per
  * station period. A run starts on a voyage arrival (or with the first report if no arrival is known)
- * and stays open across restarts. Booty exports list the run files written since the last export,
- * so a division after two runs links both, and a run with no division is still on disk.
+ * and stays open across restarts. Booty exports link up to the ten most recent pending run files;
+ * older runs remain on disk after their pending links are dropped.
  */
 public final class RunLog {
 
 	private static final String CURRENT = "runlog.current", PENDING = "runlog.pending";
+	private static final String PENDING_BANK = PENDING + ".bank";
+	private static final int MAX_PENDING_RUNS = 10;
 	private static final String ARRIVAL = "runlog.arrival", LAST_UNTIMED = "runlog.lastUntimed";
 	private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
 	private static final Pattern REPORT_TIME = Pattern.compile("\"(scanned_at|ended_at)\":\"([^\"]+)\"");
@@ -76,7 +78,7 @@ public final class RunLog {
 	}
 
 	/** Archives confirmed missing chests without adding a duty report or opening a tracked run. */
-	static Path writeUnobservedRun(Path divisionFolder, BootyDivision division, String pirate, int chests)
+	static Path writeUnobservedRun(Path divisionFolder, BootyDivision division, String pirate, int[] tiers)
 			throws IOException {
 		String name = "run_" + division.chat.openedAt.format(STAMP) + "_" + (pirate == null ? "unknown" : pirate) + "_unobserved";
 		Path folder = divisionFolder.resolve("runs");
@@ -94,7 +96,10 @@ public final class RunLog {
 		j.field("ended_at", null);
 		j.field("period_from_chat_log", false);
 		j.key("rows").openArray().closeArray();
-		j.field("chest_count", chests);
+		j.field("chest_count", java.util.Arrays.stream(tiers).sum());
+		j.key("chests_taken_aboard").openArray();
+		for (int count : tiers) j.value(count);
+		j.closeArray();
 		j.field("source", "division_reconciliation");
 		j.field("division_opened_at", division.chat.openedAt.toString());
 		j.close();
@@ -254,8 +259,24 @@ public final class RunLog {
 
 	private List<Path> pending() {
 		List<Path> files = new ArrayList<>();
-		for (String value : prefs.get(PENDING, "").split("\\|"))
+		int bank = prefs.getInt(PENDING_BANK, -1);
+		String paths;
+		if (bank == 0 || bank == 1) {
+			String prefix = pendingPrefix(bank);
+			StringBuilder joined = new StringBuilder();
+			int count = prefs.getInt(prefix + "count", 0);
+			for (int i = 0; i < count; i++) joined.append(prefs.get(prefix + i, ""));
+			paths = joined.toString();
+		} else {
+			// Existing installations stored the entire list in a single value.
+			paths = prefs.get(PENDING, "");
+		}
+		for (String value : paths.split("\\|"))
 			if (!value.isEmpty()) files.add(Paths.get(value).toAbsolutePath().normalize());
+		if (files.size() > MAX_PENDING_RUNS) {
+			files = new ArrayList<>(files.subList(files.size() - MAX_PENDING_RUNS, files.size()));
+			savePending(files);
+		}
 		return files;
 	}
 
@@ -268,7 +289,33 @@ public final class RunLog {
 	}
 
 	private void savePending(List<Path> paths) {
-		prefs.put(PENDING, String.join("|", paths.stream().map(Path::toString).toList()));
+		List<Path> recent = paths.subList(Math.max(0, paths.size() - MAX_PENDING_RUNS), paths.size());
+		String joined = String.join("|", recent.stream().map(Path::toString).toList());
+		int previous = prefs.getInt(PENDING_BANK, -1);
+		int bank = previous == 0 ? 1 : 0;
+		removePendingParts(bank);
+		String prefix = pendingPrefix(bank);
+		int count = 0;
+		for (int from = 0; from < joined.length(); ) {
+			int to = Math.min(joined.length(), from + Preferences.MAX_VALUE_LENGTH);
+			if (to < joined.length() && Character.isHighSurrogate(joined.charAt(to - 1))) to--;
+			prefs.put(prefix + count++, joined.substring(from, to));
+			from = to;
+		}
+		prefs.putInt(prefix + "count", count);
+		// Publish only once every part is saved; retain the legacy list until this succeeds.
+		prefs.putInt(PENDING_BANK, bank);
+		prefs.remove(PENDING);
+		if (previous == 0 || previous == 1) removePendingParts(previous);
+	}
+
+	private static String pendingPrefix(int bank) { return PENDING + "." + bank + "."; }
+
+	private void removePendingParts(int bank) {
+		String prefix = pendingPrefix(bank);
+		int count = prefs.getInt(prefix + "count", 0);
+		for (int i = 0; i < count; i++) prefs.remove(prefix + i);
+		prefs.remove(prefix + "count");
 	}
 
 	void recordRatings(ActivityTracker.Period period) throws IOException {
@@ -319,6 +366,23 @@ public final class RunLog {
 		j.field("ended", p.end);
 		j.field("ended_at", LocalDateTime.ofInstant(Instant.ofEpochMilli(p.end), ZoneId.systemDefault()).toString());
 		j.field("period_from_chat_log", p.timedToTimer);
+		if (!p.baronBouts.isEmpty()) {
+			j.key("baron_bouts").openArray();
+			for (var bout : p.baronBouts) {
+				j.open().field("number", bout.number()).field("pirate", bout.pirate())
+						.field("started", bout.start()).field("ended", bout.end() > 0 ? bout.end() : null).close();
+			}
+			j.closeArray();
+		}
+		if (!p.baronActivity.isEmpty()) {
+			j.key("baron_activity").openArray();
+			for (var visit : p.baronActivity) {
+				j.open().field("pirate", visit.pirate()).field("activity", visit.activity().name().toLowerCase(java.util.Locale.ROOT))
+						.field("activity_code", visit.code())
+						.field("started", visit.start()).field("ended", visit.end()).close();
+			}
+			j.closeArray();
+		}
 		j.key("rows").openArray();
 		for (ActivityTracker.Row r : p.rows) {
 			j.open();
@@ -330,6 +394,7 @@ public final class RunLog {
 			if (r.tokens != null) for (int t : r.tokens) j.value(t);
 			j.closeArray();
 			j.field("seconds", r.ms > 0 ? r.ms / 1000.0 : null);
+			if (r.sceneHaul) j.field("time_source", "scene_activity");
 			j.field("score_per_minute", r.hasRate() ? Math.round(ActivityTracker.rate(r) * 100) / 100.0 : null);
 			j.close();
 		}
