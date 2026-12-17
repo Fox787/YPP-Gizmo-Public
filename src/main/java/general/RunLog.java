@@ -31,7 +31,8 @@ import java.util.regex.Pattern;
  * One file per run under the data folder, in &lt;ocean&gt;/runs/run_&lt;start&gt;_&lt;pirate&gt;.jsonl, one JSON line per
  * station period. A run starts on a voyage arrival (or with the first report if no arrival is known)
  * and stays open across restarts. Booty exports link up to the ten most recent pending run files;
- * older runs remain on disk after their pending links are dropped.
+ * dropping a pending link does not delete its report. Boarding a vessel separately trims the
+ * logged-in pirate's run files to the newest {@link #KEEP_RUNS}.
  */
 public final class RunLog {
 
@@ -44,6 +45,8 @@ public final class RunLog {
 	private static final Pattern REPORT_VOYAGE = Pattern.compile("\"voyage\":\"([^\"]+)\"");
 	private static final Pattern LOOT_ROW = Pattern.compile(
 			"\\{\"station\":\"(Foraging|Treasure Haul)\",\"pirate\":\"([^\"]+)\",[^{}]*?\"tokens\":\\[(\\d+),(\\d+),(\\d+)\\]");
+
+	static final int KEEP_RUNS = 10;
 
 	private final Preferences prefs;
 
@@ -250,6 +253,42 @@ public final class RunLog {
 		savePending(remaining);
 		Path file = current();
 		if (file != null && exported.contains(file)) startNewRun();
+	}
+
+	/**
+	 * Deletes this pirate's run files on this ocean beyond the newest KEEP_RUNS, whether or not a booty
+	 * division has linked them. The run being written always stays. Returns the files deleted.
+	 */
+	List<Path> trimRuns(String pirate, String ocean) throws IOException {
+		if (pirate == null || ocean == null) return List.of();
+		Path directory = GameLog.dataFolder().resolve(ocean.toLowerCase(Locale.ROOT)).resolve("runs")
+				.toAbsolutePath().normalize();
+		if (!Files.isDirectory(directory)) return List.of();
+		GameLog.requireOutputPath(directory);
+		Pattern name = Pattern.compile("run_(\\d{8}-\\d{6})(?:-(\\d+))?_" + Pattern.quote(pirate) + "(?:_unobserved)?\\.jsonl",
+				Pattern.CASE_INSENSITIVE);
+		record Run(Path file, String start, int copy) { }
+		List<Run> runs = new ArrayList<>();
+		try (var files = Files.newDirectoryStream(directory, "run_*.jsonl")) {
+			for (Path file : files) {
+				Matcher match = name.matcher(file.getFileName().toString());
+				if (match.matches() && Files.isRegularFile(file))
+					runs.add(new Run(file, match.group(1), match.group(2) == null ? 1 : Integer.parseInt(match.group(2))));
+			}
+		}
+		Path current = current();
+		runs.sort(java.util.Comparator.comparing((Run run) -> run.file().equals(current))
+				.thenComparing(Run::start).thenComparingInt(Run::copy).reversed());
+		List<Path> deleted = new ArrayList<>();
+		try {
+			for (Run run : runs.subList(Math.min(KEEP_RUNS, runs.size()), runs.size()))
+				if (Files.deleteIfExists(run.file())) deleted.add(run.file());
+		} finally {
+			// A pending file that is gone would make pirateLoot reject the remaining reports too.
+			List<Path> remaining = pending();
+			if (remaining.removeAll(deleted)) savePending(remaining);
+		}
+		return deleted;
 	}
 
 	private Path current() {

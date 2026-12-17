@@ -88,7 +88,7 @@ class ProfileSettingsTest {
             assertEquals("Werewolf Den", selector().getSelectedProfile());
             assertFalse(field(gui, "tokenScoring", JPanel.class).isVisible());
             assertTrue(field(gui, "forageScoring", JPanel.class).isVisible());
-            assertFalse(field(gui, "lairHaulScoring", JPanel.class).isVisible());
+            assertTrue(field(gui, "lairHaulScoring", JPanel.class).isVisible());
             assertTrue(field(gui, "dnavScoring", JPanel.class).isVisible());
             assertFalse(field(gui, "carpScoring", JPanel.class).isVisible());
             assertEquals(2, ((Number) stationField("navdouble").getValue()).intValue());
@@ -166,6 +166,21 @@ class ProfileSettingsTest {
         assertEquals(23, prefs.node("profiles/Werewolf Den").getInt("navsingle", 0));
         assertEquals(-5, prefs.node("profiles/Vampire Lair").getInt("carpslipshod", 0));
         for (String old : List.of("CI", "Den", "Lair")) assertFalse(prefs.node("profiles").nodeExists(old));
+    }
+
+    @Test
+    void activitySwitchesGoToTheNamedProfileNeverACopyOfIt() throws Exception {
+        // "Custom" was made from Werewolf Den, so it carries Den's activityMode and sorts before it.
+        prefs.node("profiles/Custom").put("activityMode", RecordChecker.DEN);
+        prefs.put("currentProfile", "Custom");
+        SwingUtilities.invokeAndWait(() -> {
+            open();
+            assertEquals("Custom", selector().getSelectedProfile());
+            assertTrue(selector().selectForActivity(RecordChecker.DEN));
+            assertEquals("Werewolf Den", selector().getSelectedProfile(), "a copy of the Den profile isn't the Den profile");
+            assertFalse(selector().selectForActivity(RecordChecker.LAIR), "no Vampire Lair profile, so no switch");
+            assertEquals("Werewolf Den", selector().getSelectedProfile());
+        });
     }
 
     @Test

@@ -195,10 +195,11 @@ What it writes
 Under the configured Data folder, in <ocean>\:
     booty_divisions_<pirate>.jsonl      one line per booty division
     runs\run_<start>_<pirate>.jsonl     one line per duty report, with station timings
+                                        (boarding a ship keeps that pirate's newest 10 and deletes the rest)
 and a readable N.txt per booty division in the "Text copies" folder set in Options.
 Gizmo keeps the ten most recent pending run links for later booty exports. Older links drop
-off the list while their report files remain on disk. Existing lists are trimmed automatically
-when read. Links are stored in parts to stay within Java's preference value limit; older
+off the list without deleting their report files; boarding a ship separately keeps the newest ten.
+Existing pending lists are trimmed automatically when read. Links are stored in parts to stay within Java's preference value limit; older
 single-value lists migrate automatically when updated.
 The Data folder defaults to a Gizmo folder inside your chat log folder. Until a chat log
 folder is known, Gizmo uses a Gizmo folder in your user home directory. Data and text-copy
