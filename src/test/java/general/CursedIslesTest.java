@@ -27,6 +27,7 @@ class CursedIslesTest {
 		clock.feed(FORAGE, at);
 		clock.feed("2026/11/16 01:06:41:591 INFO ih.doLog: Reporting ready data.BoxingObject:1(a):0.", at + 5000);
 		assertEquals(-1, clock.forageLeft(at + 6000), "a rumble ends the forage period");
+		assertEquals(0, clock.ciAutoScanEnd(), "an interrupted forage must not leave a pending scan");
 		assertTrue(clock.elapsed(at + 6000) >= 0);
 	}
 

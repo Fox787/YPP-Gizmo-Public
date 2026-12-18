@@ -40,7 +40,7 @@ class OutputFoldersTest {
             assertNull(result.text);
             assertNotNull(result.textError);
             assertFalse(Files.exists(game));
-            assertThrows(IOException.class, () -> RunLog.writeUnobservedRun(game, division, "Pirate", 50));
+            assertThrows(IOException.class, () -> RunLog.writeUnobservedRun(game, division, "Pirate", new int[]{0, 0, 50}));
             assertFalse(Files.exists(game));
         } finally {
             GameLog.setDataFolder(previous);

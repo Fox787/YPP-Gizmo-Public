@@ -7,11 +7,9 @@ import java.awt.event.MouseEvent;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import javax.swing.*;
+import javax.swing.plaf.basic.BasicButtonUI;
 
-/**
- * Thalassa's sword-colour to drop-colour counter, in the main window's Next Dnav area. Its Copy and Reset
- * buttons ({@link #actions()}) go in the Scan button's row and show with it.
- */
+/** Thalassa's sword-colour to drop-colour counter, shown in Gizmo's Homs tab. */
 final class HomunculusCounter extends JPanel {
 	private static final String[] SWORDS = {"White", "Yellow", "Purple", "Orange", "Blue", "Red", "Green", "Black"};
 	private static final String[] DROPS = {"Blue", "Blue", "Green", "Green", "Red", "Red", "Yellow", "Yellow"};
@@ -19,47 +17,44 @@ final class HomunculusCounter extends JPanel {
 	private final int[] counts = new int[SWORDS.length];
 	private final JButton[] swords = new JButton[SWORDS.length];
 	private final Map<String, JLabel> drops = new LinkedHashMap<>();
-	/** The buttons' text colour: the yellow sword's. */
-	static final Color TEXT = new Color(COLOURS[1]);
-	/** The swords in the grid, row by row: four columns, each drop colour's two swords one above the other. */
-	private static final int[] GRID_ORDER = {0, 2, 4, 6, 1, 3, 5, 7};
-	private final JPanel actions = new JPanel(new FlowLayout(FlowLayout.TRAILING, 4, 0));
+
+	/** The game's textured button UI ignores background colours; these colours carry game meaning. */
+	private static final class SwordButton extends JButton {
+		@Override public void updateUI() { setUI(new BasicButtonUI()); }
+
+		SwordButton() {
+			setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(Color.DARK_GRAY),
+					BorderFactory.createEmptyBorder(3, 3, 3, 3)));
+		}
+	}
 
 	HomunculusCounter() {
 		setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
 		setBorder(BorderFactory.createEmptyBorder(3, 5, 4, 5));
-		JLabel heading = new JLabel("Homs");
-		heading.setAlignmentX(Component.LEFT_ALIGNMENT);
-		add(heading);
+		JPanel heading = new JPanel(new BorderLayout(3, 0));
+		heading.add(new JLabel("Homs"), BorderLayout.WEST);
+		JPanel actions = new JPanel(new FlowLayout(FlowLayout.TRAILING, 2, 0));
 		JButton copy = new JButton("Copy"), reset = new JButton("Reset");
-		for (JButton button : new JButton[]{copy, reset}) {
-			button.setMargin(new Insets(1, 6, 1, 6));
-			button.setForeground(TEXT);
-			Dimension size = new Dimension(button.getPreferredSize().width, 23);
-			button.setPreferredSize(size);
-			button.setMaximumSize(size);
-			actions.add(button);
-		}
+		for (JButton button : new JButton[]{copy, reset}) { button.setMargin(new Insets(1, 3, 1, 3)); actions.add(button); }
 		HoverText.set(copy, "Copy drop-colour totals as /ve text");
 		copy.addActionListener(event -> copy(null));
-		reset.addActionListener(event -> reset());
-		actions.setMaximumSize(actions.getPreferredSize());
-		actions.setVisible(false);
-		JPanel grid = new JPanel(new GridLayout(2, 4, 3, 2));
-		grid.setAlignmentX(Component.LEFT_ALIGNMENT);
-		for (int i : GRID_ORDER) {
+		reset.addActionListener(event -> { reset(); copy(null); });
+		heading.add(actions, BorderLayout.EAST);
+		add(heading);
+		JPanel grid = new JPanel(new GridLayout(0, 2, 3, 2));
+		for (int i = 0; i < SWORDS.length; i++) {
 			final int index = i;
-			JButton button = swords[i] = new JButton();
+			JButton button = swords[i] = new SwordButton();
 			button.setMargin(new Insets(2, 2, 2, 2));
 			button.setBackground(new Color(COLOURS[i]));
-			button.setForeground(TEXT);
+			button.setForeground(i == 0 || i == 1 || i == 3 ? Color.BLACK : Color.WHITE);
 			button.setOpaque(true);
 			button.setContentAreaFilled(true);
-			HoverText.set(button, SWORDS[i] + " sword → " + DROPS[i].toLowerCase() + " drops. Click +1; right-click −1; middle-click copies target.");
-			button.addActionListener(event -> adjust(index, 1));
+			HoverText.set(button, SWORDS[i] + " sword → " + DROPS[i].toLowerCase() + " drops. Click +1; right-click −1; both copy totals. Middle-click copies target.");
+			button.addActionListener(event -> { adjust(index, 1); copy(null); });
 			button.addMouseListener(new MouseAdapter() {
 				@Override public void mousePressed(MouseEvent event) {
-					if (SwingUtilities.isRightMouseButton(event)) adjust(index, -1);
+					if (SwingUtilities.isRightMouseButton(event)) { adjust(index, -1); copy(null); }
 					else if (SwingUtilities.isMiddleMouseButton(event)) copy(DROPS[index]);
 				}
 			});
@@ -67,23 +62,18 @@ final class HomunculusCounter extends JPanel {
 		}
 		add(grid);
 		JPanel totals = new JPanel(new GridLayout(1, 4, 2, 0));
-		totals.setAlignmentX(Component.LEFT_ALIGNMENT);
-		for (String colour : new String[]{"Blue", "Green", "Red", "Yellow"}) {
+		for (int colourIndex : new int[]{4, 6, 5, 1}) { // Blue, Green, Red, Yellow
+			String colour = SWORDS[colourIndex];
 			JLabel label = new JLabel("", SwingConstants.CENTER);
+			label.setForeground(new Color(COLOURS[colourIndex]));
+			label.setFont(label.getFont().deriveFont(Font.BOLD));
+			HoverText.set(label, colour + " drops");
+			label.getAccessibleContext().setAccessibleName(colour + " drops");
 			drops.put(colour, label);
 			totals.add(label);
 		}
 		add(totals);
 		refresh();
-		setVisible(false);
-	}
-
-	/** Copy and Reset, for the Scan button's row; shown and hidden with the counter. */
-	JComponent actions() { return actions; }
-
-	@Override public void setVisible(boolean visible) {
-		super.setVisible(visible);
-		if (actions != null) actions.setVisible(visible);
 	}
 
 	void adjust(int index, int amount) { counts[index] = Math.max(0, counts[index] + amount); refresh(); }
@@ -111,6 +101,6 @@ final class HomunculusCounter extends JPanel {
 
 	private void refresh() {
 		for (int i = 0; i < counts.length; i++) swords[i].setText(SWORDS[i] + ": " + counts[i]);
-		totals().forEach((colour, count) -> drops.get(colour).setText(colour + ": " + count));
+		totals().forEach((colour, count) -> drops.get(colour).setText(Integer.toString(count)));
 	}
 }

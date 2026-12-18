@@ -1,19 +1,15 @@
 package main.java.general;
 
 import java.util.Locale;
-import java.util.regex.Pattern;
 
-/** CI swordfight lifecycle, from live NPC cues and the client's actual puzzle/team messages. */
+/** CI swordfight lifecycle, with homunculi confirmed by the client's puzzle/team messages. */
 final class CiSwordfight {
-	private static final Pattern CULTIST = Pattern.compile("^[\\w'-]+ Cultist (?:shouts|says), \\\".*", Pattern.DOTALL);
-	private boolean preview, active, homunculi;
+	private boolean active, homunculi;
 	private long round;
 	private String swordId;
 
 	synchronized void chat(String message) {
-		if (CULTIST.matcher(message).matches()) {
-			if (!preview && !active) { round++; preview = true; }
-		} else if (message.startsWith("Enlightened One says, ") || message.startsWith("Game over.")
+		if (message.startsWith("Enlightened One says, ") || message.startsWith("Game over.")
 				|| message.equals(StationClock.ARRIVAL) || ChatLog.arrivalVoyage(message) != null
 				|| message.startsWith("With the islanders subdued,")) {
 			clear();
@@ -37,16 +33,14 @@ final class CiSwordfight {
 		if (!team.contains(" cultist") && !team.contains(" homunculus")) { clear(); return; }
 		String id = line.substring(sword, open);
 		if (active && id.equals(swordId)) return;
-		if (!preview) round++;
+		round++;
 		swordId = id;
 		active = true;
-		preview = false;
 		homunculi = team.contains(" homunculus");
 	}
 
-	private void clear() { preview = active = homunculi = false; swordId = null; }
+	private void clear() { active = homunculi = false; swordId = null; }
 	synchronized void reset() { clear(); }
-	/** Only once the swordfight's team has a homunculus in it; a cultist's cue alone doesn't show the counter. */
 	synchronized boolean showColours() { return active && homunculi; }
 	synchronized long round() { return round; }
 }

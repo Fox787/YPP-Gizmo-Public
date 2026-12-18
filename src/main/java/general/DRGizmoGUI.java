@@ -137,9 +137,10 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 	public static final String AUTOSCAN = "autoscan";
 	/** Station ends from the logs that arm auto scan, and the last duty report scanned (by hand or auto). */
 	private final AutoScanTrigger autoScanTrigger = new AutoScanTrigger();
+	private final BaronHaulScan baronHaulScan = new BaronHaulScan();
 	private String lastScannedReport;
 	private String lastDetectedActivity;
-	static final int AUTOSCAN_TICK_MS = 1000;
+	static final int AUTOSCAN_TICK_MS = 100;
 
 	private final ReportClipboard reportClipboard = new ReportClipboard();
 	/** Ctrl+P anywhere copies the next queued piece; runs only while pieces are queued. */
@@ -268,31 +269,51 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 	/**
 	 * Auto scan looks for a new duty report for a few seconds (AutoScanTrigger.WINDOW_MS) after a
 	 * period end read from the logs, when auto scan is ticked:
-	 *  - Den: a station period ends (chat log),
+	 *  - Den: a station period ends (chat log). During Baron hauling, keep a snapshot of any displayed
+	 *    TH report and process it as soon as the haul ends, even if its window has already closed.
 	 *  - Lair: the client shows a final duty report (game log) within 5 s of the round end the chat's
 	 *    15-second warning gives; if none is logged, the chat round end itself (from 3 s after it),
-	 *  - CI: the client shows the forage period's duty report (game log, right after it stops foraging).
+	 *  - CI: the forage period ends (game log), keeping the scan pending if the report is dismissed
+	 *    and reopened later, with half a second for its crew rows to settle.
 	 * It then reads only the displayed duty report window. A report that is new is scanned once, like
 	 * the Scan button.
 	 */
 	private void autoScanTick() {
-		followDetectedActivity(woodhallowTools.logActivity(System.currentTimeMillis()));
-		if (!checkBoxAutoScan.isSelected()) return;
 		long now = System.currentTimeMillis();
+		String detectedActivity = woodhallowTools.logActivity(now);
+		followDetectedActivity(detectedActivity);
+		if (!checkBoxAutoScan.isSelected()) return;
+		BaronClock baron = stationClock.baron();
+		long haulStart = baron.start(), haulEnd = baron.end();
+		boolean watchHaul = baronHaulScan.pending(haulStart) && (baron.active()
+				|| now - haulEnd <= AutoScanTrigger.WINDOW_MS || RecordChecker.DEN.equals(detectedActivity));
 		long end = autoScanTrigger.armed(now, activityTracker.lastStationEnd(now),
-				AutoScanTrigger.lairEnd(now, stationClock.lastLairRoundEnd(), woodhallowTools.lastFinalReport()),
-				woodhallowTools.lastCiReport());
-		if (end == 0) return;
+				haulEnd,
+				AutoScanTrigger.lairEnd(now, stationClock.lastLairRoundEnd(), woodhallowTools.lastFinalReport()));
+		if (end == 0) end = autoScanTrigger.armedCi(now, woodhallowTools.ciAutoScanEnd());
+		if (end == 0 && !watchHaul) return;
 		try {
 			// Look quietly first, so an empty attempt doesn't fill the Output tab.
 			JTextArea scanDebug = new JTextArea();
 			DRGroupData found = new DRGizmo(window, scanDebug, checkBoxDebug.isSelected())
-					.activity(woodhallowTools.logActivity(System.currentTimeMillis())).findDutyReportQuietly();
-			if (found == null || found.isEmpty()) return;
+					.activity(watchHaul ? RecordChecker.DEN : detectedActivity).findDutyReportQuietly();
+			if (watchHaul) {
+				baronHaulScan.observe(haulStart, now, found);
+				DRGroupData saved = baronHaulScan.ready(haulStart, haulEnd);
+				if (saved != null) {
+					found = saved;
+					end = haulEnd;
+					baronHaulScan.scanned(haulStart);
+					autoScanTrigger.scanned(end);
+				} else if (found != null && found.data.containsKey(RecordChecker.HAUL)) return;
+			}
+			if (end == 0) return;
+			if (found == null || found.isEmpty()) { autoScanTrigger.ciReportReady(now, end, null); return; }
 			String key = found.toString();
-			if (key.equals(lastScannedReport)) return;   // still the previous report
+			if (key.equals(lastScannedReport)) { autoScanTrigger.ciReportReady(now, end, null); return; } // still the previous report
 			String activity = RecordChecker.activityOf(found);
 			if (!autoScanWanted(activity)) return;        // not an activity the player opted into
+			if (RecordChecker.CI.equals(activity) && !autoScanTrigger.ciReportReady(now, end, key)) return;
 			autoScanTrigger.scanned(end);
 			printStatus("Auto scan: reading the " + (activity == null ? "" : activity + " ") + "duty report", false);
 			if (scanDebug.getDocument().getLength() != 0) printStatus(scanDebug.getText().stripTrailing(), true);
@@ -511,7 +532,12 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 				lines.add(voyageRecords.compare(voyage, ocean, 0, VoyageRecords.DR_NAV, t[0] + 2 * t[1] + 3 * t[2], time,
 						List.of(d.getName()), new int[]{0, 0, 0}));
 			}
-		if (!data.data.containsKey(RecordChecker.FORAGE)) { printRecordLines(lines); return; }
+		lines.addAll(WoodhallowRecordChecks.haul(data, alerts, time));
+		if (!data.data.containsKey(RecordChecker.FORAGE)) {
+			printRecordLines(lines);
+			finishRunRecords(System.currentTimeMillis());
+			return;
+		}
 		int[] loot = new int[3];   // tier 3, 2, 1
 		Map<String, int[]> pirateLoot = new LinkedHashMap<>();
 		for (DRIndividualData d : data.data.get(RecordChecker.FORAGE).values()) {
@@ -530,6 +556,7 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 		lines.add(alerts.compare(crew, VoyageRecords.DR_CHESTS, loot[0], time, pirates, loot, pirateLoot));
 		lines.add(alerts.compare(crew, VoyageRecords.DR_SCORE,
 				VoyageRecords.lootScore(voyage, loot), time, pirates, loot, pirateLoot));
+		alerts.denForage(stationClock.lastEnded(System.currentTimeMillis()), pirateLoot);
 		printRecordLines(lines);
 		finishRunRecords(System.currentTimeMillis());
 	}
@@ -539,7 +566,7 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 		return runRecordAlerts.computeIfAbsent(run, key -> new RunRecordAlerts(voyageRecords, key));
 	}
 
-	/** Publish deferred first records after leaving; established records are already checked live. */
+	/** Check running Den totals, then publish deferred DR and completed entry records when ready. */
 	private void finishRunRecords(long now) {
 		if (!checkBoxBrokenRecordAlert.isSelected()) return;
 		for (RunRecordAlerts alerts : runRecordAlerts.values()) {
@@ -551,9 +578,13 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 			};
 			long left = woodhallowTools.recordRunEnd(activity, run.arrival());
 			ChatLog.Run entry = stationClock.recordEntry(run.arrival());
+			printRecordLines(alerts.denEntryRecords(entry));
 			// Over as soon as the chat says so (Den lair plundered or overrun, Cursed Isles lost or retreated,
 			// Lair chests loaded), not when the crew gets back to the ship.
 			if (entry != null && entry.over()) alerts.end(now);
+			if ("woodhallow".equals(run.voyage()) && run.arrival() > 0
+					&& stationClock.lastArrival("woodhallow") == run.arrival()
+					&& stationClock.baron().end() >= run.arrival()) alerts.end(stationClock.baron().end());
 			if (left > 0) alerts.end(left);
 			if (stationClock.latestArrival() > run.arrival()) alerts.end(now);
 			if (!alerts.ready(now)) continue;
@@ -1028,8 +1059,8 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 		HoverText.set(checkBoxBootyExport, "When Scan reads an open booty division, save it to the Data folder and the Text copies folder if set.");
 		checkBoxBootyExport.addActionListener(ev -> saveLogSettings());
 		files.add(checkBoxBootyExport);
-		checkBoxPromptMissingRun = new JCheckBox("Missing run prompt");
-		HoverText.set(checkBoxPromptMissingRun, "Ask to link an unobserved run when many opened chests are missing from the chat log");
+		checkBoxPromptMissingRun = new JCheckBox("Chest total prompt");
+		HoverText.set(checkBoxPromptMissingRun, "Ask for the total small, medium and large chest counts when opened chests are missing from the chat log");
 		checkBoxPromptMissingRun.addItemListener(ev ->
 				globalPrefs.putBoolean(PROMPT_MISSING_RUN, checkBoxPromptMissingRun.isSelected()));
 		files.add(checkBoxPromptMissingRun);
@@ -1064,7 +1095,7 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 	private void createRecordOptions(OptionsPanel options) {
 		JPanel records = options.section("Voyage records", "records", false);
 		checkBoxBrokenRecordAlert = new JCheckBox("Record alerts");
-		HoverText.set(checkBoxBrokenRecordAlert, "Check scanned DRs and completed entries against voyage records, including ties.\nEstablished DR records alert immediately; first records may wait until the run ends.");
+		HoverText.set(checkBoxBrokenRecordAlert, "Check scanned DRs and entry totals against voyage records, including ties.\nDen entry totals alert during the run. Established DR records alert immediately; first DR records may wait until the run ends.");
 		// Saved as soon as it changes, like the other live options.
 		checkBoxBrokenRecordAlert.addActionListener(ev -> {
 			globalPrefs.putBoolean(BROKENRECORDALERT, checkBoxBrokenRecordAlert.isSelected());
@@ -1088,9 +1119,19 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 			copyToClipboard(message);
 			printStatus("Copied record claims.", false);
 		});
+		JButton remove = new JButton("Remove claims…");
+		HoverText.set(remove, "Review and remove claims that do not meet the rules, so they stay out of alerts and copied submissions. Removed claims can be restored.");
+		remove.addActionListener(ev -> {
+			JDialog dialog = new JDialog(this, "Remove record claims", true);
+			dialog.setContentPane(new RecordClaimsPanel(voyageRecords));
+			dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+			dialog.setSize(960, 440);
+			dialog.setLocationRelativeTo(this);
+			dialog.setVisible(true);
+		});
 		JPanel actions = new JPanel(new GridLayout(0, 1, 0, 3));
 		actions.setAlignmentX(LEFT_ALIGNMENT);
-		for (JButton button : new JButton[]{buttonGetRecords, show, copy}) {
+		for (JButton button : new JButton[]{buttonGetRecords, show, copy, remove}) {
 			button.setMargin(new Insets(3, 5, 3, 5));
 			actions.add(button);
 		}
@@ -1121,6 +1162,7 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 			String chestTitle = Character.toUpperCase(chests.charAt(0)) + chests.substring(1);
 			addRecordTable(panel, chestTitle, voyage, records, VoyageRecords.CHESTS, VoyageRecords.DR_CHESTS);
 			addRecordTable(panel, "Score", voyage, records, VoyageRecords.SCORE, VoyageRecords.DR_SCORE);
+			if ("woodhallow".equals(voyage)) addHaulRecordTable(panel);
 			addIndividualRecords(panel, "Other records", voyageRecords.otherRecords(voyage));
 			if (panel.getComponentCount() == 0) panel.add(new JLabel(records.isEmpty() ? "No records saved" : "See All records"));
 			panel.revalidate();
@@ -1164,6 +1206,23 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 			RecordSettingsLayout.addRow(table, row++, new JLabel(crew.getKey().toString()), recordValue(voyage, crew.getKey(), entryKind, crew.getValue()[0]),
 					recordValue(voyage, crew.getKey(), reportKind, crew.getValue()[1]));
 		}
+		parent.add(table);
+		table.setMaximumSize(new Dimension(Integer.MAX_VALUE, table.getPreferredSize().height));
+	}
+
+	private void addHaulRecordTable(JPanel parent) {
+		parent.add(Box.createVerticalStrut(7));
+		JLabel heading = new JLabel("Treasure Haul / DR");
+		heading.setFont(heading.getFont().deriveFont(Font.BOLD));
+		parent.add(heading);
+		JPanel table = new JPanel(new GridBagLayout());
+		table.setAlignmentX(LEFT_ALIGNMENT);
+		RecordSettingsLayout.addRow(table, 0, new JLabel("Crew"), new JLabel("Dire", SwingConstants.TRAILING),
+				new JLabel("Score", SwingConstants.TRAILING));
+		for (int crew = 1; crew <= VoyageRecords.maxSentCrew("woodhallow"); crew++)
+			RecordSettingsLayout.addRow(table, crew, new JLabel(Integer.toString(crew)),
+					recordValue("woodhallow", crew, VoyageRecords.TH_CHESTS, voyageRecords.get("woodhallow", null, crew, VoyageRecords.TH_CHESTS)),
+					recordValue("woodhallow", crew, VoyageRecords.TH_SCORE, voyageRecords.get("woodhallow", null, crew, VoyageRecords.TH_SCORE)));
 		parent.add(table);
 		table.setMaximumSize(new Dimension(Integer.MAX_VALUE, table.getPreferredSize().height));
 	}
@@ -1670,7 +1729,7 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 				else runLog.startNewRun();
 			});
 
-			// Auto scan checks every second (it only reads the duty report window once a trigger is armed).
+			// Short ticks let CI reports settle quickly; the report window is read only while a trigger is armed.
 			new javax.swing.Timer(AUTOSCAN_TICK_MS, ev -> {
 				autoScanTick();
 				finishRunRecords(System.currentTimeMillis());
@@ -2163,17 +2222,47 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 	}
 
 	/** Adds chat log and game log context to a scanned booty division and writes it out. */
-	private boolean promptForMissingRun(BootyExporter.ChestGap gap) {
+	private int[] promptForChestTotals(BootyExporter.ChestGap gap) {
 		JCheckBox dontAsk = new JCheckBox("Don't ask me again");
 		String summary = String.format("The crew opened %,d chests, and the chat log accounts for %,d.",
 				gap.opened(), gap.logged());
-		String question = String.format("Add a linked run for the remaining %,d chests?", gap.missing());
-		Object[] choices = {"Add linked run", "Export as is"};
-		int choice = JOptionPane.showOptionDialog(this, new Object[]{summary, question, dontAsk},
-				"Missing chests in booty division", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE,
-				null, choices, choices[1]);
-		if (dontAsk.isSelected()) checkBoxPromptMissingRun.setSelected(false);
-		return choice == 0;
+		String question = "Enter the total number of each chest size for the whole division:";
+		JPanel fields = new JPanel(new GridLayout(3, 2, 8, 4));
+		JSpinner[] counts = new JSpinner[3];
+		String[] labels = {"Small chests", "Medium chests", "Large chests"};
+		int[] logged = gap.loggedTiers();
+		for (int tier = 0; tier < counts.length; tier++) {
+			counts[tier] = new JSpinner(new SpinnerNumberModel(logged[2 - tier], logged[2 - tier], gap.opened(), 1));
+			fields.add(new JLabel(labels[tier]));
+			fields.add(counts[tier]);
+		}
+		JLabel entered = new JLabel();
+		Runnable updateTotal = () -> entered.setText(String.format("Total: %,d of %,d chests opened",
+				java.util.Arrays.stream(counts).mapToLong(s -> ((Number) s.getValue()).longValue()).sum(), gap.opened()));
+		for (JSpinner count : counts) count.addChangeListener(e -> updateTotal.run());
+		updateTotal.run();
+		Object[] choices = {"Use chest totals", "Export as is"};
+		while (true) {
+			int choice = JOptionPane.showOptionDialog(this, new Object[]{summary, question, fields, entered, dontAsk},
+					"Chest totals for booty division", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE,
+					null, choices, choices[1]);
+			if (choice != 0) {
+				if (dontAsk.isSelected()) checkBoxPromptMissingRun.setSelected(false);
+				return null;
+			}
+			try {
+				for (JSpinner count : counts) count.commitEdit();
+				int[] tiers = {((Number) counts[2].getValue()).intValue(), ((Number) counts[1].getValue()).intValue(),
+						((Number) counts[0].getValue()).intValue()};
+				int[] additional = gap.additionalFromTotals(tiers);
+				if (dontAsk.isSelected()) checkBoxPromptMissingRun.setSelected(false);
+				return additional;
+			} catch (java.text.ParseException | IllegalArgumentException ex) {
+				JOptionPane.showMessageDialog(this, "Enter total counts adding up to " + gap.opened()
+						+ ", with each size at least its logged count.",
+						"Check chest counts", JOptionPane.WARNING_MESSAGE);
+			}
+		}
 	}
 
 	private void exportBooty(BootyDivision booty) {
@@ -2199,7 +2288,7 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 		Path textFolder = textFieldBootyTextFolder.getText().trim().isEmpty() ? null : Paths.get(textFieldBootyTextFolder.getText().trim());
 		try {
 			BootyExporter.Result r = BootyExporter.export(booty, textFolder,
-					gap -> checkBoxPromptMissingRun.isSelected() && promptForMissingRun(gap));
+					gap -> checkBoxPromptMissingRun.isSelected() ? promptForChestTotals(gap) : null);
 			if (checkBoxBrokenRecordAlert.isSelected()) checkBootyRecords(booty);
 			if (!r.duplicate && !r.replaced) {
 				activityTracker.finishExport(exportedPeriods);
@@ -2378,7 +2467,7 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 		boolean den = RecordChecker.DEN.equals(activity), lair = RecordChecker.LAIR.equals(activity);
 		tokenScoring.setVisible(allScoring || !den && !lair);
 		forageScoring.setVisible(allScoring || !lair);
-		lairHaulScoring.setVisible(allScoring || lair);
+		lairHaulScoring.setVisible(allScoring || lair || den);
 		dnavScoring.setVisible(allScoring || den);
 		carpScoring.setVisible(allScoring || lair);
 		dnavScoring.getParent().revalidate();

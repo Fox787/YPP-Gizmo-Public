@@ -194,6 +194,11 @@ public final class ChatLog {
 
 	private record Cargo(String voyage, int tier) { }
 
+	static int chestTier(String name) {
+		Cargo cargo = namedCargo(name);
+		return cargo == null ? -1 : cargo.tier();
+	}
+
 	private static Cargo namedCargo(String item) {
 		String name = item.toLowerCase(Locale.ROOT);
 		for (String[] group : CHESTS) {

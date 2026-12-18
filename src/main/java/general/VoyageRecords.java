@@ -29,6 +29,7 @@ public final class VoyageRecords {
 	static final String BASE = "https://raw.githubusercontent.com/puzzle-practice/Puzzle_Practice/main/src/voyage-records/";
 	static final String RECORDS = "records.json";
 	static final String MANUAL = "manual-records.json";
+	static final String REMOVED_CLAIMS = "removed-record-claims.jsonl";
 	/** Puzzle Practice's older two files, still read from the cache until records.json has been downloaded. */
 	static final String KNOWN = "known-records.json", SHEET = "sheet-records.json";
 
@@ -49,6 +50,7 @@ public final class VoyageRecords {
 	private Snapshot downloaded = new Snapshot(List.of(), 0);
 	private List<Record> manual = List.of();
 	private final Path folder;
+	private final Map<ClaimId, String> removedClaims = new java.util.LinkedHashMap<>();
 
 	public VoyageRecords() {
 		this(GameLog.dataFolder());
@@ -74,6 +76,12 @@ public final class VoyageRecords {
 			manual = List.copyOf(parse(Files.readString(folder.resolve(MANUAL))));
 		} catch (IOException | IllegalArgumentException ignored) {
 			// Manual records are optional; downloaded records still work on their own.
+		}
+		try {
+			for (Claim claim : readClaims(folder.resolve(REMOVED_CLAIMS)))
+				removedClaims.put(claimId(claim), claim.json());
+		} catch (IOException | IllegalArgumentException ignored) {
+			// Removed claims are optional; existing record files are left intact.
 		}
 		publishRecords();
 	}
@@ -262,6 +270,10 @@ public final class VoyageRecords {
 			{"woodhallow", "Best forage score in one DR", "drScore", ""},
 			{"woodhallow", "Most DCs in one forage", "drChests", "1"},
 			{"woodhallow", "Best forage score in one DR, one pirate", "drScore", "1"},
+			{"woodhallow", "Most dire chests in one TH DR", "thChests", ""},
+			{"woodhallow", "Best score in one TH DR", "thScore", ""},
+			{"woodhallow", "Most dire chests in one TH DR, one pirate", "thChests", "1"},
+			{"woodhallow", "Best score in one TH DR, one pirate", "thScore", "1"},
 			{"cursedIsles", "Most cursed chests in one forage", "drChests", ""},
 			{"cursedIsles", "Best score in one duty report", "drScore", ""},
 			{"cursedIsles", "Most cursed chests in one forage, one pirate", "drChests", "1"},
@@ -376,6 +388,7 @@ public final class VoyageRecords {
 
 	/** Puzzle Practice's kinds, plus the Woodhallow one-DR records it is adding. */
 	public static final String CHESTS = "chests", SCORE = "score", DR_CHESTS = "drChests", DR_SCORE = "drScore", DR_NAV = "drNav";
+	public static final String TH_CHESTS = "thChests", TH_SCORE = "thScore";
 
 	static String topChests(String voyage) {
 		if ("woodhallow".equals(voyage)) return "dire chests";
@@ -392,6 +405,8 @@ public final class VoyageRecords {
 			case DR_CHESTS: return "most " + topChests(voyage) + " in one DR";
 			case DR_SCORE: return "vampireLairs".equals(voyage) ? "most total chests in one fray" : "best forage score in one DR";
 			case DR_NAV: return "best dnav score in one DR";
+			case TH_CHESTS: return "most dire chests in one TH DR";
+			case TH_SCORE: return "best score in one TH DR";
 			default: return kind;
 		}
 	}
@@ -432,7 +447,17 @@ public final class VoyageRecords {
 
 	synchronized String compare(String voyage, String ocean, int crewSize, String kind, int value,
 	                            String time, List<String> pirates, int[] loot, Map<String, int[]> pirateLoot) {
+		return compare(voyage, ocean, crewSize, kind, value, time, pirates, loot, pirateLoot, null);
+	}
+
+	/** TH claims list haulers only, with their exported scores; crewSize still includes every station. */
+	synchronized String compare(String voyage, String ocean, int crewSize, String kind, int value,
+	                            String time, List<String> pirates, int[] loot, Map<String, int[]> pirateLoot,
+	                            List<Integer> suppliedScores) {
 		if (voyage == null || ocean == null || !supportedCrewSize(voyage, crewSize) || value <= 0 || size() == 0) return "";
+		if ((TH_CHESTS.equals(kind) || TH_SCORE.equals(kind))
+				&& (!"woodhallow".equals(voyage) || crewSize > maxSentCrew(voyage))) return "";
+		if (removedClaims.containsKey(claimId(voyage, ocean, crewSize, kind, value, time, pirates))) return "";
 		String what = voyageName(voyage) + ", " + (crewSize > 0 ? crewSize + " pirates, " + describe(voyage, kind)
 				: (pirates != null && pirates.size() == 1 ? pirates.get(0) + ", " : "") + describe(voyage, kind, 0));
 		Record r = get(voyage, ocean, crewSize, kind);
@@ -458,7 +483,8 @@ public final class VoyageRecords {
 		}
 		else return "";
 		if (crewSize <= maxSentCrew(voyage)) {
-			List<Integer> scores = contributions(voyage, crewSize, kind, value, pirates, pirateLoot);
+			List<Integer> scores = suppliedScores != null ? suppliedScores
+					: contributions(voyage, crewSize, kind, value, pirates, pirateLoot);
 			addClaim(voyage, ocean.toLowerCase(Locale.ROOT), crewSize, kind, value, time, pirates, loot, scores);
 		}
 		return line;
@@ -536,7 +562,7 @@ public final class VoyageRecords {
 		return scores.isEmpty() ? "" : ",\"pirateScores\":" + scores;
 	}
 
-	private static String crewText(Record claim) {
+	static String crewText(Record claim) {
 		if (claim.pirates.isEmpty()) return "not in the log";
 		if (claim.pirateScores.isEmpty()) return String.join(", ", claim.pirates);
 		List<String> crew = new ArrayList<>();
@@ -572,23 +598,81 @@ public final class VoyageRecords {
 	}
 
 	private record Claims(int count, String text, String data) { }
+	record Claim(Record record, String json, Record known) {
+		String time() {
+			Matcher matcher = TIME.matcher(json);
+			return matcher.find() ? matcher.group(1) : null;
+		}
+	}
+
+	/** Ignore contribution/loot enrichment and pirate ordering when the same result is rescanned. */
+	private record ClaimId(String voyage, String ocean, int crewSize, String kind, int value,
+	                       String time, List<String> pirates) { }
+
+	private static ClaimId claimId(String voyage, String ocean, int crewSize, String kind, int value,
+	                               String time, List<String> pirates) {
+		return new ClaimId(voyage.toLowerCase(Locale.ROOT), ocean.toLowerCase(Locale.ROOT), crewSize, kind, value,
+				time, pirates == null ? List.of() : pirates.stream().map(p -> p.toLowerCase(Locale.ROOT)).sorted().toList());
+	}
+
+	private static ClaimId claimId(Claim claim) {
+		Record r = claim.record();
+		return claimId(r.voyage, r.ocean, r.crewSize, r.kind, r.value, claim.time(), r.pirates);
+	}
+
+	private List<Claim> readClaims(Path file) throws IOException {
+		List<Claim> claims = new ArrayList<>();
+		if (!Files.exists(file)) return claims;
+		for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
+			List<Record> one = parse(line);
+			if (one.isEmpty()) continue;
+			Record r = one.get(0);
+			claims.add(new Claim(r, line, get(r.voyage, r.ocean, r.crewSize, r.kind)));
+		}
+		return claims;
+	}
+
+	/** Include lower results too, so a rejected best result cannot conceal another invalid claim. */
+	synchronized List<Claim> pendingClaims() throws IOException {
+		Map<ClaimId, Claim> pending = new java.util.LinkedHashMap<>();
+		for (Claim claim : readClaims(claimsFile())) {
+			if (removedClaims.containsKey(claimId(claim))
+					|| claim.known() != null && claim.record().value <= claim.known().value) continue;
+			Claim previous = pending.get(claimId(claim));
+			if (previous == null || !claim.record().pirateScores.isEmpty()) pending.put(claimId(claim), claim);
+		}
+		return List.copyOf(pending.values());
+	}
+
+	synchronized List<Claim> removedClaims() throws IOException {
+		return readClaims(folder.resolve(REMOVED_CLAIMS));
+	}
+
+	/** Keep the original claims as evidence; publish the exclusions only after a successful save. */
+	synchronized void setClaimsRemoved(List<Claim> claims, boolean removed) throws IOException {
+		Map<ClaimId, String> updated = new java.util.LinkedHashMap<>(removedClaims);
+		for (Claim claim : claims) {
+			if (removed) updated.put(claimId(claim), claim.json());
+			else updated.remove(claimId(claim));
+		}
+		GameLog.requireOutputPath(folder);
+		Files.createDirectories(folder);
+		writeCache(folder.resolve(REMOVED_CLAIMS), String.join(System.lineSeparator(), updated.values()).getBytes(StandardCharsets.UTF_8));
+		removedClaims.clear();
+		removedClaims.putAll(updated);
+	}
 
 	private Claims claims() {
-		record Claim(Record record, String json, Record known) {}
 		Map<String, Claim> best = new java.util.LinkedHashMap<>();
 		try {
-			if (!Files.exists(claimsFile())) return null;
-			for (String l : Files.readAllLines(claimsFile(), StandardCharsets.UTF_8)) {
-				List<Record> one = parse(l);
-				if (one.isEmpty()) continue;
-				Record c = one.get(0);
-				Record known = get(c.voyage, c.ocean, c.crewSize, c.kind);
-				if (known != null && c.value <= known.value) continue;   // the records have it (or better) now
+			for (Claim claim : pendingClaims()) {
+				Record c = claim.record();
+				String l = claim.json();
 				String key = c.voyage + "|" + c.ocean + "|" + c.crewSize + "|" + c.kind;
 				Claim prev = best.get(key);
 				if (prev == null || prev.record().value < c.value
 						|| (!c.pirateScores.isEmpty() && l.replace(scoresField(c.pirateScores), "").equals(prev.json())))
-					best.put(key, new Claim(c, l, known));
+					best.put(key, claim);
 			}
 		} catch (IOException | RuntimeException e) { return null; }
 		if (best.isEmpty()) return null;
@@ -633,7 +717,7 @@ public final class VoyageRecords {
 					q(c.voyage), q(c.ocean), q(category != null ? category : describe(c.voyage, c.kind, c.crewSize)),
 					c.crewSize > 0 ? "\"crewSize\":" + c.crewSize + "," : "", c.value,
 					c.date != null ? ",\"date\":" + q(c.date) : "", time != null ? ",\"time\":" + q(time) : "", ps,
-					shares.isEmpty() || names.size() == 1 ? "" : ",\"pirateScores\":" + shares.toString().replace(" ", ""),
+					shares.isEmpty() || c.crewSize == 0 ? "" : ",\"pirateScores\":" + shares.toString().replace(" ", ""),
 					anyLoot ? ",\"loot\":[" + loot[0] + "," + loot[1] + "," + loot[2] + "]" : ""));
 		}
 		data.append("]");

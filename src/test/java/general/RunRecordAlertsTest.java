@@ -195,6 +195,94 @@ class RunRecordAlertsTest {
 	}
 
 	@Test
+	void denEntryTotalsWaitForCrewEvidenceAndKeepTheirOwnLootSnapshot() throws Exception {
+		benchmarks("woodhallow", 0);
+		VoyageRecords records = new VoyageRecords(folder);
+		RunRecordAlerts alerts = new RunRecordAlerts(records, new RunRecordAlerts.Run("woodhallow", "emerald", 10));
+		ChatLog.Run entry = new ChatLog.Run();
+		entry.voyage = "woodhallow";
+		entry.arrivedAt = java.time.LocalDateTime.of(2026, 12, 2, 12, 0);
+		entry.crewSize = 2;
+		entry.pirates.add("Alice");
+		StationClock.Period period = new StationClock.Period();
+		period.start = 20;
+		int[] loot = {4, 2, 1};
+		alerts.denForage(period, Map.of("Alice", loot));
+		assertTrue(alerts.denEntryRecords(entry).isEmpty(), "open stations cannot identify a completed report");
+		period.end = 30;
+		alerts.denForage(period, Map.of("Alice", loot));
+		loot[0] = 99;
+		assertTrue(alerts.denEntryRecords(entry).isEmpty(), "one missing crew name must not shrink the record crew");
+		assertNull(records.claimData());
+		entry.pirates.add("Bob");
+		assertTrue(alerts.denEntryRecords(entry).stream().anyMatch(line -> line.contains("17 beats 1")));
+		assertTrue(records.claimData().contains("\"loot\":[4,2,1]"), records.claimData());
+		assertTrue(alerts.denEntryRecords(entry).isEmpty(), "unchanged ticks need no further record checks");
+	}
+
+	@Test
+	void denEntryTotalsAlertDuringTheRunAndReplaceRescannedPeriods() throws Exception {
+		benchmarks("woodhallow", 0);
+		try (GuiTestFixture fixture = new GuiTestFixture(folder)) {
+			fixture.prefs.putBoolean("autocopy", false);
+			fixture.prefs.putBoolean("autoscan", false);
+			fixture.prefs.putBoolean("scoreperminute", false);
+			fixture.prefs.putBoolean("brokenrecordalert", true);
+			SwingUtilities.invokeAndWait(() -> {
+				DRGizmoGUI gui = fixture.open();
+				field(gui, "profileSelector", main.java.prefobj.RadioButtonProfileSelector.class).selectForActivity("Den");
+				field(gui, "comboBoxScanOcean", JComboBox.class).setSelectedItem("Emerald");
+				StationClock clock = field(gui, "stationClock", StationClock.class);
+				JTextArea output = field(gui, "textAreaOutput", JTextArea.class);
+				VoyageRecords records = field(gui, "voyageRecords", VoyageRecords.class);
+				long now = System.currentTimeMillis(), arrival = now - 600_000;
+				clock.message(StationClock.ARRIVAL, arrival);
+				clock.message("Game over.  Winners: Alice, Bob.", arrival + 1000);
+				clock.message("2 o' 2 still standin'! To yer stations!", arrival + 2000);
+				clock.message("Wolf-kin approach!", arrival + 122_000);
+				assertEquals(List.of("Alice", "Bob"), clock.recordEntry(arrival).recordCrew());
+				assertNotNull(clock.lastEnded(now));
+				invoke(gui, "processDutyReport", DRGroupData.class, report("Den", new int[]{1, 2, 3}));
+				assertTrue(output.getText().contains("most dire chests: 3 (beats 1)"), output.getText());
+				assertTrue(output.getText().contains("best score: 14 (beats 1)"), output.getText());
+				assertEquals(0, lootAlerts(output.getText()), "first DR records still wait until the run ends");
+				assertTrue(records.claimData().contains("\"pirateScores\":[14,0]"), records.claimData());
+				String claim = records.claimData();
+				invoke(gui, "processDutyReport", DRGroupData.class, report("Den", new int[]{1, 2, 3}));
+				invoke(gui, "finishRunRecords", long.class, now);
+				assertEquals(claim, records.claimData(), "rescans must not double the running total");
+				assertEquals(1, output.getText().lines().filter(line -> line.contains("best score: 14 (beats 1)")).count());
+				// A corrected scan of the same station replaces its earlier snapshot.
+				invoke(gui, "processDutyReport", DRGroupData.class, report("Den", new int[]{0, 2, 4}));
+				assertTrue(output.getText().contains("best score: 16 (beats 1)"), output.getText());
+				clock.message("2 o' 2 still standin'! To yer stations!", arrival + 124_000);
+				clock.message("Beware! More wolf-kin approach!", arrival + 424_000);
+				// Identical loot in a different station period must still count.
+				invoke(gui, "processDutyReport", DRGroupData.class, report("Den", new int[]{0, 2, 4}));
+				assertTrue(output.getText().contains("most dire chests: 8 (beats 1)"), output.getText());
+				assertTrue(output.getText().contains("best score: 32 (beats 1)"), output.getText());
+				assertFalse(clock.recordEntry(arrival).over(), "the crew is still in the den");
+				assertTrue(records.claimData().contains("\"loot\":[8,4,0]"), records.claimData());
+				clock.message("Ye have taken aboard 9 dire chests!", now);
+				clock.message("Ye have taken aboard 4 lunar lockers!", now + 1);
+				invoke(gui, "finishRunRecords", long.class, now + 2);
+				invoke(gui, "finishRunRecords", long.class, now + 6000);
+				assertTrue(output.getText().contains("most dire chests: 9 (beats 1)"), "cargo still fills in missed loot: " + output.getText());
+				assertTrue(output.getText().contains("best score: 35 (beats 1)"), output.getText());
+				// A new arrival starts a separate entry even with the same crew and loot.
+				output.setText("");
+				clock.message(StationClock.ARRIVAL, now - 100_000);
+				clock.message("Game over.  Winners: Alice, Bob.", now - 99_000);
+				clock.message("2 o' 2 still standin'! To yer stations!", now - 98_000);
+				clock.message("Wolf-kin approach!", now - 1000);
+				invoke(gui, "processDutyReport", DRGroupData.class, report("Den", new int[]{0, 0, 2}));
+				assertTrue(output.getText().contains("most dire chests: 2 (beats 1)"), output.getText());
+				assertFalse(output.getText().contains("most dire chests: 10"), output.getText());
+			});
+		}
+	}
+
+	@Test
 	void aDenIsOverWhenTheLairIsPlunderedAndItsLastReportPublishesAtOnce() throws Exception {
 		benchmarks("woodhallow", 0);
 		try (GuiTestFixture fixture = new GuiTestFixture(folder)) {

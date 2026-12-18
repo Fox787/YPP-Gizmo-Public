@@ -17,6 +17,7 @@ final class WoodhallowTools {
 	private final ActivityTracker activityTracker;
 	private final RumbleClock rumbleClock = new RumbleClock();
 	private WolfCount wolfCount = new WolfCount();
+	private final DnavPace dnavPace = new DnavPace();
 	/** The next pack's werewolves from the island itself, so Ahoy needn't be open; Ahoy is the fallback. */
 	private final DenWolves denWolves = new DenWolves();
 	private final JCheckBox checkBoxClearSound;
@@ -33,6 +34,8 @@ final class WoodhallowTools {
 	private final JComboBox<String> comboTimerPlace;
 	static final String TIMERS_TOP = "Top", TIMERS_BOTTOM = "Bottom", TIMERS_BOTH = "Top and bottom";
 	private final JLabel scanTimer = fitted(), scanShorthand = fitted();
+	private final JLabel baronStatus = new JLabel();
+	private final JTextArea baronActivities = new JTextArea();
 
 	/** A label no wider than its text, so the Scan row's glue keeps it on the right (HTML text would stretch). */
 	private static JLabel fitted() {
@@ -57,6 +60,7 @@ final class WoodhallowTools {
 	private JPanel forageBar;
 	private final JPanel timerArea = new JPanel();
 	private final HomunculusCounter homunculi = new HomunculusCounter();
+	private final JPanel panelHomunculi = new JPanel(new BorderLayout());
 	private String selectedActivity = "";
 	private long homunculiRound = -1;
 	void setActivity(String activity) { selectedActivity = activity; }
@@ -72,7 +76,7 @@ final class WoodhallowTools {
 	private Color labelWolvesLeftColor;
 	private RumbleBoard rumbleBoard;
 	private DnavPanel rumbleForecast;
-	private Component tabBeforeRumble;
+	private Component tabBeforeRumble, tabBeforeHomunculi;
 	/** Between Score All and Scan: the Dnav box during stations, the Next Dnav forecast between them. */
 	private final JPanel dnavArea = new JPanel() {
 		// With nothing to show, a third of the Next Dnav box's height stays as a gap; otherwise what it holds.
@@ -100,6 +104,20 @@ final class WoodhallowTools {
 		tabbedPane = tabs;
 		stationClock = clock;
 		activityTracker = tracker;
+		rumbleClock.setBaronClock(clock.baron());
+		baronStatus.setFont(baronStatus.getFont().deriveFont(Font.BOLD));
+		baronStatus.setBorder(BorderFactory.createEmptyBorder(3, 6, 3, 6));
+		baronStatus.setVisible(false);
+		HoverText.set(baronStatus, "Baron bouts after the six forest cycles. Next bout is estimated 24 seconds after the result. "
+				+ "Elapsed fight time runs for every champion, even while you haul. A ~ marks an estimated first-bout start. "
+				+ "TH time measures hauling activity only. Rumbling and waiting are timed separately from scene symbols.");
+		baronActivities.setEditable(false);
+		baronActivities.setOpaque(false);
+		baronActivities.setLineWrap(true);
+		baronActivities.setWrapStyleWord(true);
+		baronActivities.setFont(baronStatus.getFont().deriveFont(Font.PLAIN));
+		baronActivities.setBorder(BorderFactory.createEmptyBorder(0, 6, 3, 6));
+		baronActivities.setVisible(false);
 
 		checkBoxScorePerMinute = option(woodhallow, prefs, "Score/min", "scoreperminute", true);
 		HoverText.set(checkBoxScorePerMinute, "Calculate Woodhallow scores per minute.");
@@ -107,31 +125,9 @@ final class WoodhallowTools {
 		HoverText.set(checkBoxClearSound, "Play a sound when the last wolf is cleared");
 		checkBoxExtendedDnav = option(woodhallow, prefs, "Dnav strategies", "extendeddnav", false);
 		HoverText.set(checkBoxExtendedDnav, "Show the fastest ways for a solo navigator to clear the wave");
-		JPanel times = new JPanel();
-		times.setLayout(new BoxLayout(times, BoxLayout.Y_AXIS));
-		times.setAlignmentX(Component.LEFT_ALIGNMENT);
-		times.setBorder(BorderFactory.createEmptyBorder(2, 12, 0, 0));
-		woodhallow.add(times);
-		addSeconds(times, prefs, "Booch time (s)", "dnavboochsec", "9", v -> boochSeconds = v,
-				"<html>Time to Booch before a strategy or a Donkey/Vegas. Default 9 s. Leave blank to exclude Booches.</html>");
-		addSeconds(times, prefs, "Single time (s)", "dnavsinglesec", "12", v -> singleSeconds = v,
-				"<html>How long a single takes at the very end of a solo line. Leave blank to plan without it.</html>");
-		addSeconds(times, prefs, "Cascade single time (s)", "dnavcascadesec", "", v -> cascadeSeconds = v,
-				"<html>How long a single takes when you set the board up to keep playing (1 x the board, leaves 125).<br>"
-				+ "Unlike the finishing single it can go anywhere in a line. Leave blank to plan without it.</html>");
-		addSeconds(times, prefs, "Double time (s)", "dnavdoublesec", "", v -> doubleSeconds = v,
-				"<html>How long you take to build a double (2 x the board). Leave blank to plan without doubles.</html>");
-		addSeconds(times, prefs, "Triple time (s)", "dnavtriplesec", "40", v -> tripleSeconds = v,
-				"<html>How long you take to build a triple (3 x the board). Leave blank to plan without triples.</html>");
-		addSeconds(times, prefs, "Bingo time (s)", "dnavbingosec", "", v -> bingoSeconds = v,
-				"<html>How long you take to build a bingo (4 x the board). Leave blank to plan without bingos.</html>");
-		addSeconds(times, prefs, "Donkey time (s)", "dnavdonkeysec", "51", v -> donkeySeconds = v,
-				"<html>How long the x5 takes after its Booch (Booch time is added separately).<br>"
-				+ "A Booch-donkey scores 625 and leaves a 173 board, like a triple. Leave blank to plan without it.</html>");
-		addSeconds(times, prefs, "Vegas time (s)", "dnavvegassec", "", v -> vegasSeconds = v,
-				"<html>How long the x6 takes after its Booch (Booch time is added separately).<br>"
-				+ "A Booch-Vegas scores 750 and leaves a 173 board. Leave blank to plan without it.</html>");
-		OptionsPanel.showWhenSelected(checkBoxExtendedDnav, times);
+		dnavTimes = new DnavTimingPanel(prefs);
+		woodhallow.add(dnavTimes);
+		OptionsPanel.showWhenSelected(checkBoxExtendedDnav, dnavTimes);
 
 		checkBoxRumbleBoard = option(rumble, prefs, "Rumble board", "rumbleboard", true);
 		HoverText.set(checkBoxRumbleBoard, "Open the Rumble tab automatically during fights to show punch sizes and recommended charge groups.");
@@ -176,7 +172,7 @@ final class WoodhallowTools {
 	private void fitScanRow() {
 		Container row = scanTimer.getParent();
 		if (row == null || row.getWidth() <= 0) return;
-		String key = row.getWidth() + "|" + scanTimer.getText() + "|" + scanShorthand.getText() + "|" + homunculi.actions().isVisible();
+		String key = row.getWidth() + "|" + scanTimer.getText() + "|" + scanShorthand.getText();
 		if (key.equals(scanRowFittedFor)) return;
 		scanRowFittedFor = key;
 		scanTimer.setFont(scanFont);
@@ -195,19 +191,34 @@ final class WoodhallowTools {
 	}
 
 	/**
-	 * Adds the timer and the shorthand beside it ("1:00 (15-16)"), right-aligned in the Scan button's row,
-	 * with the homunculus counter's Copy and Reset before them while the counter shows.
+	 * Keeps the timer first in the Scan row so buttons and secondary text cannot push it off the edge.
 	 */
 	void addToScanRow(JPanel row) {
+		row.add(scanTimer, 0);
+		row.add(Box.createHorizontalStrut(5), 1);
 		row.add(Box.createHorizontalGlue());
-		row.add(homunculi.actions());
-		row.add(scanTimer);
-		row.add(Box.createHorizontalStrut(5));
 		row.add(scanShorthand);
 		row.add(Box.createHorizontalStrut(6));
 	}
 
 	private static String clock(long seconds) { return String.format("%d:%02d", seconds / 60, seconds % 60); }
+
+	private String baronText(long now) {
+		BaronClock baron = stationClock.baron();
+		if (!baron.active()) return stationClock.inDen() ? "Den round "
+				+ Math.max(1, stationClock.frayNumber() - (denEnds > now ? 1 : 0)) : "";
+		int bout = baron.boutNumber();
+		long next = baron.nextAt();
+		if (next > 0) return "Baron round " + bout + " done · Next bout ~" + clock(Math.max(0, next - now + 999) / 1000);
+		BaronClock.BoutTimer timer = baron.boutTimer(now);
+		if (timer == null) return "Baron round " + bout + " · Starting";
+		if (timer.finished()) return "Baron round " + bout + " done · " + boutTime(timer);
+		return boutTime(timer) + " · Baron round " + bout;
+	}
+
+	private static String boutTime(BaronClock.BoutTimer timer) {
+		return (timer.estimated() ? "~" : "") + clock(timer.elapsed() / 1000);
+	}
 
 	/**
 	 * The Scan row, every tick: the plank warning, else the rumble timer and its shorthand, else the forage
@@ -224,6 +235,13 @@ final class WoodhallowTools {
 			left = PLANK_TEXT;
 			leftTip = "Surplus mercs still aboard for the next CI fray.";
 			leftColor = WARNING_RED;
+		} else if (stationClock.baron().active()) {
+			long next = stationClock.baron().nextAt();
+			BaronClock.BoutTimer boutTimer = stationClock.baron().boutTimer(now);
+			left = next > 0 ? "Next ~" + clock(Math.max(0, next - now + 999) / 1000)
+					: boutTimer == null ? "Starting" : boutTime(boutTimer);
+			leftTip = baronStatus.getToolTipText();
+			rightTip = baronActivities.getText();
 		} else if (elapsed >= 0) {
 			leftTip = labelRumble.getToolTipText();
 			long s = elapsed / 1000;
@@ -257,6 +275,8 @@ final class WoodhallowTools {
 			right = labelWolvesLeft.getText();
 			rightColor = labelWolvesLeft.getForeground();
 		}
+		if (timersBottom() && stationClock.inDen() && !stationClock.baron().active())
+			right = baronText(now) + (right.isBlank() ? "" : " · " + right);
 		if (!left.equals(scanTimer.getText())) scanTimer.setText(left);
 		scanTimer.setForeground(leftColor);
 		if (!right.equals(scanShorthand.getText())) scanShorthand.setText(right);
@@ -309,9 +329,7 @@ final class WoodhallowTools {
 		return option;
 	}
 
-	/** Seconds for each move in the solo line (DnavPlan); -1 = left blank, so that move isn't used. */
-	private volatile int boochSeconds = 9, tripleSeconds = 40, doubleSeconds = -1, singleSeconds = 12, donkeySeconds = 51,
-			bingoSeconds = -1, vegasSeconds = -1, cascadeSeconds = -1;
+	private final DnavTimingPanel dnavTimes;
 
 	/**
 	 * Time-left warnings: a 30 s and a 15 s box per activity, each its own setting. Ticking both warns
@@ -355,49 +373,18 @@ final class WoodhallowTools {
 		countdowns.add(grid);
 	}
 
-	/** A time box: whole seconds 1-300, or blank to leave that move out of the plan. */
-	private static void addSeconds(JPanel section, Preferences prefs, String label, String key, String defaultValue,
-								   java.util.function.IntConsumer apply, String tip) {
-		JTextField field = new JTextField(prefs.get(key, defaultValue).trim(), 4);
-		field.setHorizontalAlignment(JTextField.RIGHT);
-		HoverText.set(field, tip);
-		Runnable read = () -> {
-			String text = field.getText().trim();
-			int v = -1;
-			try { if (!text.isEmpty()) v = Math.max(1, Math.min(300, Integer.parseInt(text))); } catch (NumberFormatException ignored) { }
-			apply.accept(v);
-			prefs.put(key, v < 0 ? "" : String.valueOf(v));
-		};
-		read.run();
-		field.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
-			@Override public void insertUpdate(javax.swing.event.DocumentEvent e) { read.run(); }
-			@Override public void removeUpdate(javax.swing.event.DocumentEvent e) { read.run(); }
-			@Override public void changedUpdate(javax.swing.event.DocumentEvent e) { read.run(); }
-		});
-		JLabel name = new JLabel(label);
-		name.setLabelFor(field);
-		HoverText.set(name, tip);
-		JPanel row = new JPanel(new BorderLayout(6, 0));
-		row.setAlignmentX(Component.LEFT_ALIGNMENT);
-		row.add(name, BorderLayout.CENTER);
-		row.add(field, BorderLayout.EAST);
-		row.setMaximumSize(new Dimension(Integer.MAX_VALUE, field.getPreferredSize().height));
-		section.add(row);
-	}
-
 	/** The solo lines for the Dnav before {@code fray}, fastest first (moves with a blank time left out). */
-	private record PlanSettings(int crew, int fray, int booch, int single, int doubles, int triple, int bingo, int donkey, int vegas, int cascade) { }
+	private record PlanSettings(int crew, int fray, DnavTimingPanel.Settings times) { }
 	private PlanSettings lastPlanSettings;
 	private List<DnavPlan.Line> lastPlan = List.of();
 
 	private List<DnavPlan.Line> plan(int fray) {
 		int crew = stationClock.crew();
 		if (crew <= 0 || fray < 2 || fray > 6) return List.of();
-		PlanSettings settings = new PlanSettings(crew, fray, boochSeconds, singleSeconds, doubleSeconds, tripleSeconds,
-				bingoSeconds, donkeySeconds, vegasSeconds, cascadeSeconds);
+		DnavTimingPanel.Settings times = dnavTimes.settings();
+		PlanSettings settings = new PlanSettings(crew, fray, times);
 		if (!settings.equals(lastPlanSettings)) {
-			lastPlan = DnavPlan.options(DnavPlan.needed(crew, fray), tripleSeconds, singleSeconds, donkeySeconds,
-					doubleSeconds, bingoSeconds, vegasSeconds, boochSeconds, cascadeSeconds);
+			lastPlan = DnavPlan.options(DnavPlan.needed(crew, fray), times.starting(), times.consecutive(), times.booch());
 			lastPlanSettings = settings;
 		}
 		return lastPlan;
@@ -453,8 +440,8 @@ final class WoodhallowTools {
 		if (files != null) files.shutdownNow();
 	}
 
-	/** When the client showed the latest Cursed Isles forage period's duty report (game log), 0 if none. For auto scan. */
-	long lastCiReport() { return rumbleClock.lastCiReport(); }
+	/** CI forage deadline, pending until scanned, superseded by another forage, or the scene is left. */
+	long ciAutoScanEnd() { return rumbleClock.ciAutoScanEnd(); }
 
 	/**
 	 * The activity the logs say a duty report scanned now belongs to (RecordChecker.DEN / CI / LAIR):
@@ -486,7 +473,7 @@ final class WoodhallowTools {
 				BorderFactory.createEmptyBorder(0, 3, 2, 3)));
 		panelDnav.setVisible(false);
 		labelWolvesLeft = new JLabel(" ");
-		HoverText.set(labelWolvesLeft, "Wolves still to turn back. The signed time estimates how much station time will remain when they clear.\nRed means the current pace is too slow; ~ marks an unconfirmed starting count.\nCounts use the island scene, visible Ahoy text and chat.");
+		HoverText.set(labelWolvesLeft, "Wolves still to turn back. The signed time estimates how much station time will remain when they clear.\nRed means the current pace is too slow; ~ marks an unconfirmed starting count.\nFor pace only, progress in the first 45 seconds counts 2.1x to compensate for smaller opening boards. Later progress counts normally; remaining wolves are unchanged.\nCounts use the island scene, visible Ahoy text and chat.");
 		Font dnavFont = labelWolvesLeft.getFont();
 		// Sized from the window's font, like the Rumble tab (about 20 and 15 pt at the usual 12-13 pt).
 		labelWolvesLeft.setFont(dnavFont.deriveFont(Font.BOLD, dnavFont.getSize2D() * 1.6f));
@@ -501,7 +488,7 @@ final class WoodhallowTools {
 			}
 		};
 		labelStrategy.setEditable(false);
-		HoverText.set(labelStrategy, "Solo plans for this wave using the move times under Options > Woodhallow. Each time is the estimated duration of the whole plan.");
+		HoverText.set(labelStrategy, DnavPlan.MOVE_KEY);
 		labelStrategy.setFocusable(false);
 		labelStrategy.setLineWrap(true);
 		labelStrategy.setWrapStyleWord(true);
@@ -582,19 +569,24 @@ final class WoodhallowTools {
 					return fromScene >= 0 ? fromScene : AhoyWolfCount.read(game);
 				},
 				chat, period.start, now, choices);
+
 		ahoyRow.setVisible(reading.starting() < 0);
 		if (ahoyRow.isVisible()) updateStartingChoices(choices);
 		int startingWolves = reading.starting() >= 0 ? reading.starting() : manualStartingWolves;
 		// The work is the wave's exact size from the crew and fray, whatever count it shows (DnavPlan).
 		List<DnavPlan.Line> lines = plan(stationClock.frayNumber());
 		String strategy = lines.isEmpty() ? "no plan available"
-				: lines.stream().map(l -> l.name() + " (" + l.time() + ")").collect(java.util.stream.Collectors.joining("\nor "));
+				: lines.stream().map(l -> l.time() + " " + l.compactName()).collect(java.util.stream.Collectors.joining("\n"));
 		if (!("Solo: " + strategy).equals(labelStrategy.getText())) {
 			labelStrategy.setText("Solo: " + strategy);
+			HoverText.set(labelStrategy, lines.stream().map(l -> l.time() + " " + l.name())
+					.collect(java.util.stream.Collectors.joining("\n")) + "\n" + DnavPlan.MOVE_KEY
+					+ "\nTimes estimate the whole plan, using Options > Woodhallow > Dnav strategies.");
 			panelDnav.revalidate();
 		}
 		showPace(reading, startingWolves, half, period.start, ends);
 	}
+
 
 	private void updateStartingChoices(List<Integer> choices) {
 		if (choices.equals(ahoyChoices)) return;
@@ -625,14 +617,15 @@ final class WoodhallowTools {
 		} else {
 			text = "Wolves " + left;
 			int initial = startingWolves >= 0 ? startingWolves : 2 * half;
-			long since = reading.changedAt() - start;
-			if (initial > left && since > 0) {
-				long clearAt = reading.changedAt() + Math.round(left * (double) since / (initial - left));
+			long clearAt = dnavPace.clearAt(initial, left, reading.changedAt(), start);
+			if (clearAt > 0) {
 				long margin = ends - clearAt;
 				long seconds = Math.abs(margin) / 1000;
 				late = margin < 0;
 				text += String.format(" (%s%d:%02d)%s", late ? "-" : "+", seconds / 60, seconds % 60,
 						startingWolves < 0 ? " ~" : "");
+			} else {
+				text += " (measuring pace)";
 			}
 		}
 		labelWolvesLeft.setText(text);
@@ -655,6 +648,7 @@ final class WoodhallowTools {
 		rumbleBoard = new RumbleBoard();
 		panelRumble = new JPanel(new BorderLayout(0, 2));
 		panelRumble.add(rumbleBoard, BorderLayout.CENTER);
+		panelHomunculi.add(homunculi, BorderLayout.NORTH);
 		// The timer bar above the tabs, for the rumble and the forages alike: the rumble timer (or the time
 		// left) big on the left, the shorthand (or what is timed) on the right. The window's own background
 		// and label colours from the game's look and feel, red text as the warning. During a rumble it holds
@@ -666,7 +660,8 @@ final class WoodhallowTools {
 		forageBar = new JPanel(new BorderLayout(8, 0));
 		forageBar.setBorder(BorderFactory.createEmptyBorder(2, 6, 2, 6));
 		forageBar.add(labelForage, BorderLayout.WEST);
-		forageBar.add(labelForageDetail, BorderLayout.EAST);
+		labelForageDetail.setHorizontalAlignment(SwingConstants.RIGHT);
+		forageBar.add(labelForageDetail, BorderLayout.CENTER);
 		forageBar.setVisible(false);
 		// At Woodhallow: the next Dnav stations' forecast and solo strategy, in the main window (forecastPanel()).
 		rumbleForecast = new DnavPanel(baseFont);
@@ -678,6 +673,8 @@ final class WoodhallowTools {
 		if (forageBar.getParent() != timerArea) {
 			timerArea.setLayout(new BoxLayout(timerArea, BoxLayout.Y_AXIS));
 			timerArea.add(forageBar);
+			timerArea.add(baronStatus);
+			timerArea.add(baronActivities);
 		}
 		return timerArea;
 	}
@@ -693,24 +690,44 @@ final class WoodhallowTools {
 			rumbleForecast.setAlignmentX(Component.LEFT_ALIGNMENT);
 			dnavArea.add(panelDnav);
 			dnavArea.add(rumbleForecast);
-			// CI swordfights with homunculi: the sword-colour counter, where Next Dnav would be.
-			homunculi.setAlignmentX(Component.LEFT_ALIGNMENT);
-			dnavArea.add(homunculi);
 		}
 		return dnavArea;
 	}
 
+
 	private void updateRumble(long now) {
+		baronStatus.setText(baronText(now));
+		baronStatus.setVisible(stationClock.inDen() && !stationClock.baron().active() && timersTop());
+		Map<String, BaronClock.Activity> activities = stationClock.baron().activities(now);
+		List<String> activityLines = new ArrayList<>();
+		for (BaronClock.Activity activity : BaronClock.Activity.values()) {
+			if (activity == BaronClock.Activity.UNKNOWN || activity == BaronClock.Activity.RUMBLING) continue;
+			String names = String.join(", ", activities.entrySet().stream().filter(e -> e.getValue() == activity)
+					.map(Map.Entry::getKey).toList());
+			if (!names.isEmpty()) activityLines.add((activity == BaronClock.Activity.HAULING ? "TH: "
+					: activity == BaronClock.Activity.FORAGING ? "Foraging: " : "Waiting: ") + names);
+		}
+		Map<String, Integer> activityCodes = stationClock.baron().activityCodes(now);
+		Map<Integer, List<String>> unknown = new java.util.TreeMap<>();
+		activities.forEach((pirate, activity) -> {
+			if (activity == BaronClock.Activity.UNKNOWN)
+				unknown.computeIfAbsent(activityCodes.get(pirate), unused -> new ArrayList<>()).add(pirate);
+		});
+		unknown.forEach((code, names) -> activityLines.add("Activity " + code + ": " + String.join(", ", names)));
+		String activityText = String.join("\n", activityLines);
+		if (!activityText.equals(baronActivities.getText())) baronActivities.setText(activityText);
+		baronActivities.setVisible(stationClock.baron().active() && timersTop() && !activityText.isEmpty());
 		CiSwordfight sword = rumbleClock.ciSwordfight();
 		boolean ci = RecordChecker.CI.equals(selectedActivity);
 		if (sword.round() != homunculiRound) { homunculiRound = sword.round(); homunculi.reset(); }
 		boolean colours = ci && sword.showColours();
-		if (homunculi.isVisible() != colours) {
-			homunculi.setVisible(colours);
-			dnavArea.revalidate();
-			dnavArea.repaint();
-			Container scanRow = homunculi.actions().getParent();
-			if (scanRow != null) { scanRow.revalidate(); scanRow.repaint(); }
+		int homunculiTab = tabbedPane.indexOfComponent(panelHomunculi);
+		if (colours && homunculiTab < 0) {
+			tabBeforeHomunculi = userTab();
+			tabbedPane.addTab("Homs", panelHomunculi);
+			tabbedPane.setSelectedComponent(panelHomunculi);
+		} else if (!colours && homunculiTab >= 0) {
+			removeAutoTab(panelHomunculi, tabBeforeHomunculi);
 		}
 		long elapsed = rumbleClock.elapsed(now);
 		long forageLeft = rumbleClock.forageLeft(now);
@@ -739,10 +756,12 @@ final class WoodhallowTools {
 		long lairLeft = stationClock.lairTimerEnd() - now;
 		boolean lairRound = shownForageLeft < 0 && lairRoundOn(lairLeft);
 		long barLeft = lairRound ? lairLeft : shownForageLeft;
-		boolean rumbleOn = elapsed >= 0 && timersTop();
+		boolean baronOn = stationClock.baron().active() && timersTop();
+		boolean rumbleOn = !baronOn && elapsed >= 0 && timersTop();
 		boolean foraging = elapsed < 0 && barLeft >= 0 && timersTop();
 		updateTimerBar(rumbleOn);
-		if (!rumbleOn) updateForageBar(barLeft, lairRound, foraging, plankAlert, plankText, plank, toPlank);
+		if (baronOn) updateBaronBar(now);
+		else if (!rumbleOn) updateForageBar(barLeft, lairRound, foraging, plankAlert, plankText, plank, toPlank);
 		// The Rumble tab is the board.
 		int index = tabbedPane.indexOfComponent(panelRumble);
 		if (board && index < 0) {
@@ -781,13 +800,37 @@ final class WoodhallowTools {
 		}
 	}
 
+	/** Baron bouts run island-wide, including the first champion while this client is hauling. */
+	private void updateBaronBar(long now) {
+		BaronClock baron = stationClock.baron();
+		long next = baron.nextAt();
+		BaronClock.BoutTimer timer = baron.boutTimer(now);
+		labelForage.setText(next > 0 ? "Next ~" + clock(Math.max(0, next - now + 999) / 1000)
+				: timer == null ? "Starting" : boutTime(timer));
+		labelForageDetail.setText(" ");
+		labelForage.setForeground(labelWolvesLeftColor);
+		labelForageDetail.setForeground(shorthandColor);
+		labelForageDetail.setHorizontalAlignment(SwingConstants.RIGHT);
+		BorderLayout layout = (BorderLayout) forageBar.getLayout();
+		if (!BorderLayout.WEST.equals(layout.getConstraints(labelForage))) {
+			forageBar.remove(labelForage);
+			forageBar.add(labelForage, BorderLayout.WEST);
+			forageBar.revalidate();
+		}
+		HoverText.set(forageBar, baronStatus.getToolTipText());
+		HoverText.set(labelForage, baronStatus.getToolTipText());
+		HoverText.set(labelForageDetail, baronStatus.getToolTipText());
+		forageBar.setVisible(true);
+	}
+
 	/** Puts the rumble's labels in the timer bar during a rumble (and shows it), the forage ones otherwise. */
 	private void updateTimerBar(boolean rumble) {
 		boolean holdsRumble = labelRumble.getParent() == forageBar;
 		if (rumble != holdsRumble) {
 			forageBar.removeAll();
 			forageBar.add(rumble ? labelRumble : labelForage, BorderLayout.WEST);
-			forageBar.add(rumble ? labelRumbleShorthand : labelForageDetail, BorderLayout.EAST);
+			forageBar.add(rumble ? labelRumbleShorthand : labelForageDetail, BorderLayout.CENTER);
+			(rumble ? labelRumbleShorthand : labelForageDetail).setHorizontalAlignment(SwingConstants.RIGHT);
 			HoverText.set(forageBar, null);
 			forageBar.revalidate();
 			forageBar.repaint();
@@ -805,6 +848,16 @@ final class WoodhallowTools {
 		boolean show = foraging || plankAlert;
 		if (forageBar.isVisible() != show) forageBar.setVisible(show);
 		if (!show) return;
+		// The long plank warning needs its own row; opposing WEST/EAST labels overlap on narrow windows.
+		BorderLayout layout = (BorderLayout) forageBar.getLayout();
+		String position = plankAlert ? BorderLayout.NORTH : BorderLayout.WEST;
+		if (!position.equals(layout.getConstraints(labelForage))) {
+			forageBar.remove(labelForage);
+			forageBar.add(labelForage, position);
+			forageBar.revalidate();
+			forageBar.repaint();
+		}
+		labelForageDetail.setHorizontalAlignment(plankAlert ? SwingConstants.LEFT : SwingConstants.RIGHT);
 		String time, detail, tip;
 		boolean red;
 		if (plankAlert) {
@@ -839,7 +892,7 @@ final class WoodhallowTools {
 	}
 
 	private boolean updateForecast() {
-		if (!stationClock.inDen()) return false;
+		if (!stationClock.inDen() || stationClock.baron().active()) return false;
 		int fray = stationClock.frayNumber();
 		if (fray < 1 || fray > 5) return false;   // the lair (6) has no Dnav after it
 		int crew = stationClock.crew();
@@ -853,22 +906,15 @@ final class WoodhallowTools {
 		long len = reportedPeriod == null || lp == null || Math.abs(reportedPeriod.start - lp.start) > 5000
 				? 0 : reportedPeriod.end - reportedPeriod.start;
 		if (lastReport != null && len > 0 && lastReport.data.containsKey("Navigating"))
-			for (DRIndividualData d : lastReport.data.get("Navigating").values())
-				team += DnavForecast.navPoints(d.getTokens()) / (navMs(d.getName(), len) / 60000.0);
+			for (ActivityTracker.Row row : reportedPeriod.rows) {
+				if (!row.woodhallowNav || row.tooBrief()) continue;
+				long navMs = row.hasRate() ? Math.min(row.ms, len) : len;
+				team += ActivityTracker.navPoints(row) / (navMs / 60000.0);
+			}
 		DnavForecast f = DnavForecast.during(fray, crew, deaths, team);
 		// The work is the wave's exact size (DnavPlan), so the solo lines don't depend on the count shown.
-		Map<String, String> lines = new java.util.LinkedHashMap<>();
-		for (DnavPlan.Line l : plan(f.nextFray)) lines.put(l.name(), l.time());
-		rumbleForecast.show(f, lines);
+		rumbleForecast.show(f, plan(f.nextFray));
 		return true;
-	}
-
-	/** How long this pirate was on Nav in the reported period: their measured time if known, else the whole period. */
-	private long navMs(String pirate, long periodMs) {
-		for (ActivityTracker.Row row : reportedPeriod.rows)
-			if ("Navigating".equals(row.station) && row.pirate.equals(pirate) && row.hasRate())
-				return Math.min(row.ms, periodMs);
-		return periodMs;
 	}
 
 	/**
@@ -922,10 +968,11 @@ final class WoodhallowTools {
 		if (panelDnav.isVisible() != show) panelDnav.setVisible(show);
 	}
 
-	/** The tab the user chose: the selected one, or, if that is the Rumble tab Gizmo opened, the tab from before. */
+	/** The selected user tab, or the tab from before Gizmo opened an automatic gameplay tab. */
 	private Component userTab() {
 		Component c = tabbedPane.getSelectedComponent();
-		return c == panelRumble ? tabBeforeRumble : c;
+		if (c == panelRumble) return tabBeforeRumble;
+		return c == panelHomunculi ? tabBeforeHomunculi : c;
 	}
 
 	/** Removes an automatic tab; if it was showing, goes back to the user's tab (or the first tab). */

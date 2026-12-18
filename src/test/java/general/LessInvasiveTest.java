@@ -21,6 +21,82 @@ class LessInvasiveTest {
 	}
 
 	@Test
+	void ciWaitsForTheReportToSettleBeforeScanning() {
+		var trigger = new AutoScanTrigger();
+		long end = 1_000_000;
+		assertFalse(trigger.ciReportReady(end, end, "Alice: 4"));
+		assertFalse(trigger.ciReportReady(end + 250, end, "Alice: 4; Bob: 8"), "crew rows changed");
+		assertFalse(trigger.ciReportReady(end + 500, end, "Alice: 4; Bob: 8"));
+		assertTrue(trigger.ciReportReady(end + 750, end, "Alice: 4; Bob: 8"), "scan promptly once the crew rows settle");
+		trigger.scanned(end);
+		assertEquals(0, trigger.armedCi(end + 4_000, end));
+		assertFalse(trigger.ciReportReady(end + 4_000, end, "Alice: 4; Bob: 8"), "only scan once");
+	}
+
+	@Test
+	void ciKeepsLookingForALateReportWithoutExtendingOtherVoyages() {
+		var trigger = new AutoScanTrigger();
+		long end = 1_000_000;
+		assertEquals(0, trigger.armed(end + 8_000, end), "ordinary window is unchanged");
+		assertEquals(end, trigger.armedCi(end + 8_000, end));
+		assertFalse(trigger.ciReportReady(end + 8_000, end, "late crew report"));
+		assertTrue(trigger.ciReportReady(end + 9_000, end, "late crew report"));
+		assertEquals(end, trigger.armedCi(end + 60_000, end), "dismissal must not time out the pending scan");
+		assertFalse(trigger.ciReportReady(end + 60_000, end, null));
+		assertFalse(trigger.ciReportReady(end + 61_000, end, "reopened report"));
+		assertTrue(trigger.ciReportReady(end + 61_500, end, "reopened report"));
+	}
+
+	@Test
+	void ciCanScanAfterDismissalEvenWhenNoReportDisplayWasLogged() {
+		var clock = new RumbleClock();
+		var trigger = new AutoScanTrigger();
+		long start = feed(clock, "2026/12/07 20:06:54:987 INFO hn.doLog: Stopping foraging in 119 seconds");
+		long end = clock.ciAutoScanEnd();
+		assertEquals(start + 120_000, end);
+		assertEquals(0, trigger.armedCi(end - 1, end), "do not scan a mid-forage report");
+		feed(clock, "2026/12/07 20:08:54:825 INFO hn.doLog: Asking server to stop foraging");
+		assertEquals(0, clock.lastCiReport(), "dismissal can skip the report display event");
+		assertEquals(end, trigger.armedCi(end + 60_000, clock.ciAutoScanEnd()));
+		assertFalse(trigger.ciReportReady(end + 60_000, end, "reopened crew report"));
+		assertTrue(trigger.ciReportReady(end + 60_500, end, "reopened crew report"));
+		trigger.scanned(end);
+		clock.feed("showDutyReport", end + 61_000);
+		assertEquals(0, trigger.armedCi(end + 61_000, clock.ciAutoScanEnd()), "reopening again must not rescan");
+	}
+
+	@Test
+	void pendingCiScanIsSupersededByTheNextForageAndClearedOnSceneExit() {
+		var clock = new RumbleClock();
+		var trigger = new AutoScanTrigger();
+		long start = 1_000_000;
+		clock.feed("Stopping foraging in 119 seconds", start);
+		long firstEnd = clock.ciAutoScanEnd();
+		assertEquals(firstEnd, trigger.armedCi(firstEnd + 60_000, firstEnd));
+		clock.feed("Stopping foraging in 119 seconds", firstEnd + 180_000);
+		assertNotEquals(firstEnd, clock.ciAutoScanEnd());
+		assertEquals(0, trigger.armedCi(firstEnd + 181_000, clock.ciAutoScanEnd()), "don't read a new forage's partial report for the previous round");
+		clock.feed("Removing chat display for leaving scene [scene=data.GauntletSceneObject:1]", firstEnd + 182_000);
+		assertEquals(0, clock.ciAutoScanEnd());
+		clock.feed("Stopping foraging in 119 seconds", firstEnd + 200_000);
+		clock.feed("Disabling skirmish environment mod [mod=dark_seas]", firstEnd + 201_000);
+		assertEquals(0, clock.ciAutoScanEnd());
+	}
+
+	@Test
+	void missingReportsAndNewCiRoundsRestartTheSettlingPeriod() {
+		var trigger = new AutoScanTrigger();
+		long end = 1_000_000;
+		assertFalse(trigger.ciReportReady(end + 2_000, end, "crew report"));
+		assertFalse(trigger.ciReportReady(end + 3_000, end, null));
+		assertFalse(trigger.ciReportReady(end + 4_000, end, "crew report"));
+		assertTrue(trigger.ciReportReady(end + 5_000, end, "crew report"));
+		long next = end + 300_000;
+		assertFalse(trigger.ciReportReady(next + 2_000, next, "crew report"), "same totals in a new round still need to settle");
+		assertTrue(trigger.ciReportReady(next + 3_000, next, "crew report"));
+	}
+
+	@Test
 	void lairRoundEndComesFromTheChatWarning() {
 		StationClock clock = new StationClock();
 		long at = 10_000_000;

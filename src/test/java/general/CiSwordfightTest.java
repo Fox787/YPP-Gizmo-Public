@@ -8,17 +8,17 @@ class CiSwordfightTest {
 	private static final String SWORD = "Reporting ready data.SwordObject:12(Alice, Malevolent Cultist, Roused Homunculus):0.";
 
 	@Test
-	void theCounterShowsOnlyOnceTheTeamHasAHomunculus() {
+	void cultistCuesStayHiddenUntilTheTeamConfirmsHomunculi() {
 		var ci = new CiSwordfight();
 		ci.chat("Jice says, \"Malevolent Cultist shouts, something\"");
 		assertFalse(ci.showColours());
 		ci.chat("Malevolent Cultist shouts, \"Oh sweet moon-LEAPER!\"");
-		assertFalse(ci.showColours(), "a cultist's cue alone doesn't show the counter");
-		long round = ci.round();
+		assertFalse(ci.showColours());
 		ci.chat("Chanting Cultist shouts, \"G'laroth shun-maruth!\"");
 		ci.feed(SWORD);
-		assertEquals(round, ci.round(), "the cue and puzzle start belong to one counter");
 		assertTrue(ci.showColours());
+		assertEquals(1, ci.round(), "only the confirmed fight starts a counter");
+		long round = ci.round();
 		ci.feed(SWORD);
 		assertEquals(round, ci.round(), "a repeated ready event must not reset the colour counter");
 	}
@@ -45,6 +45,7 @@ class CiSwordfightTest {
 	void aCultistFightWithoutHomunculiHidesTheCounter() {
 		var ci = new CiSwordfight();
 		ci.chat("Chanting Cultist shouts, \"G'laroth!\"");
+		assertFalse(ci.showColours(), "no preview before the enemy list arrives");
 		ci.feed("Reporting ready data.SwordObject:15(Alice, Malevolent Cultist):0.");
 		assertFalse(ci.showColours());
 		ci.feed("replaced=class com.threerings.piracy.puzzle.sword.client.SwordPanel");
