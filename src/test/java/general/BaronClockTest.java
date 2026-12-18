@@ -195,6 +195,68 @@ class BaronClockTest {
 		}
 	}
 
+	@Test void recordedForagingIntervalsDoNotSuppressTheLatestHaulersRates() throws Exception {
+		var clock = new StationClock();
+		clock.message(OPEN, 1797566030000L);
+		try (var input = getClass().getResourceAsStream("/baron-activity-20261218.csv")) {
+			assertNotNull(input);
+			for (String line : new String(input.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).lines().skip(1).toList()) {
+				String[] fields = line.split(",");
+				int code = Integer.parseInt(fields[1]);
+				long start = Long.parseLong(fields[2]), end = Long.parseLong(fields[3]);
+				for (long now = start; now < end; now += 250) clock.baron().observeScene(fields[0], code, now);
+				clock.baron().observeScene(fields[0], code, end);
+			}
+		}
+		clock.message(END, 1797566327000L);
+		var report = new DRGroupData(); report.setActivity(RecordChecker.DEN);
+		String[] pirates = {"Jice", "Xioch", "Shoyoo", "Tzz", "Imwashed", "Gummybears", "Lacroi", "Monsterhunts", "Mikethyson"};
+		int[] scores = {23, 22, 20, 19, 19, 18, 16, 12, 11};
+		long[] hauling = {295581, 290624, 293385, 288364, 295581, 223150, 288867, 192323, 196603};
+		for (int i = 0; i < pirates.length; i++)
+			report.put("Treasure Haul", pirates[i], "Frenetic", new int[]{0, 0, scores[i]}, scores[i]);
+		var tracker = new ActivityTracker(null, clock);
+		tracker.report(report, 1797566328000L);
+		for (int i = 0; i < pirates.length; i++) {
+			var row = tracker.lastPeriod().rows.get(i);
+			assertEquals(hauling[i], row.ms, pirates[i]);
+			assertEquals(scores[i] * 60000.0 / hauling[i], ActivityTracker.rate(row), 1e-9, pirates[i]);
+		}
+		assertTrue(clock.baron().visits().stream().anyMatch(v -> v.activity() == BaronClock.Activity.FORAGING));
+	}
+
+	@Test void recordedUnscoredForageBeforeHaulingKeepsMasterkajiAndPizalesRates() throws Exception {
+		var clock = new StationClock();
+		clock.message(OPEN, 1797579139000L);
+		try (var input = getClass().getResourceAsStream("/baron-activity-20261218-073219.csv")) {
+			assertNotNull(input);
+			for (String line : new String(input.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).lines().skip(1).toList()) {
+				String[] fields = line.split(",");
+				int code = Integer.parseInt(fields[1]);
+				long start = Long.parseLong(fields[2]), end = Long.parseLong(fields[3]);
+				for (long now = start; now < end; now += 250) clock.baron().observeScene(fields[0], code, now);
+				clock.baron().observeScene(fields[0], code, end);
+			}
+		}
+		clock.message(END, 1797579348000L);
+		var report = new DRGroupData(); report.setActivity(RecordChecker.DEN);
+		String[] pirates = {"Jice", "Xioch", "Chifrogon", "Bnavfreak", "Masterkaji", "Pizales", "Copperkettle", "Discflicker-East"};
+		int[] scores = {17, 16, 12, 6, 5, 4, 3, 2};
+		long[] hauling = {207969, 207969, 202702, 203204, 162334, 187914, 108676, 115579};
+		for (int i = 0; i < pirates.length; i++)
+			report.put("Treasure Haul", pirates[i], "Steady", new int[]{0, 0, scores[i]}, scores[i]);
+		var tracker = new ActivityTracker(null, clock);
+		tracker.report(report, 1797579350000L);
+		for (int i = 0; i < pirates.length; i++) {
+			var row = tracker.lastPeriod().rows.get(i);
+			assertEquals(hauling[i], row.ms, pirates[i]);
+			assertEquals(scores[i] * 60000.0 / hauling[i], ActivityTracker.rate(row), 1e-9, pirates[i]);
+		}
+		var rates = ActivityTracker.rates(tracker.lastPeriod()).get("Treasure Haul");
+		assertEquals(1.85, Math.round(rates.get("Masterkaji") * 100) / 100.0);
+		assertEquals(1.28, Math.round(rates.get("Pizales") * 100) / 100.0);
+	}
+
 	@Test void leavingTheSceneStopsHaulingAndRemovesThePirateFromTheLiveList() {
 		var clock = new BaronClock(); clock.chat(OPEN, 10_000);
 		for (long now = 10_000; now <= 40_000; now += 250) {
@@ -260,7 +322,62 @@ class BaronClockTest {
 	}
 	private enum Counter { WEREWOLF_CHESTS }
 
-	@Test void showsRoundChampionAndCountdownInBothTimerPositions() throws Exception {
+	@Test void largeTimerStartsForTheFirstBaronChampionWhileYouHaul() throws Exception {
+		var prefs = new MemoryPreferences(null, "");
+		SwingUtilities.invokeAndWait(() -> {
+			prefs.put("timerplace", WoodhallowTools.TIMERS_BOTH);
+			var clock = new StationClock();
+			clock.message(StationClock.ARRIVAL, 1_000);
+			clock.message("6 o' 7 still standin'! Plunder the lair!", 10_000);
+			var tools = new WoodhallowTools(null, new JTabbedPane(), prefs, clock, new ActivityTracker(null, clock),
+					new JPanel(), new JPanel(), new JPanel());
+			tools.forageBar();
+			var local = GuiTestFixture.field(tools, "rumbleClock", RumbleClock.class);
+			var bar = GuiTestFixture.field(tools, "forageBar", JPanel.class);
+			var main = GuiTestFixture.field(tools, "labelForage", JLabel.class);
+			var detail = GuiTestFixture.field(tools, "labelForageDetail", JLabel.class);
+			try {
+				var tick = WoodhallowTools.class.getDeclaredMethod("updateRumble", long.class);
+				tick.setAccessible(true);
+				// Dec 18 Emerald: the first champion has no named announcement or local BoxingObject.
+				clock.message(OPEN, 290_000);
+				local.feed("Reporting ready data.HaulObject:147993(Jice):0.", 290_472);
+				assertEquals(-1, local.elapsed(300_000));
+				tick.invoke(tools, 292_000L);
+				assertTrue(bar.isVisible());
+				assertEquals("Starting", main.getText());
+				tick.invoke(tools, 300_000L);
+				assertTrue(bar.isVisible(), "the large timer must run while another pirate fights");
+				assertEquals("~0:06", main.getText());
+				assertTrue(detail.getText().isBlank());
+				assertEquals("~0:06", GuiTestFixture.field(tools, "scanTimer", JLabel.class).getText());
+				clock.message(TIRED, 384_000);
+				tick.invoke(tools, 389_000L);
+				assertEquals("Next ~0:19", main.getText());
+				assertTrue(detail.getText().isBlank());
+				clock.message("Grizzled Baron says, \"Shoyoo! Step up an' face me!\"", 408_000);
+				tick.invoke(tools, 418_000L);
+				assertEquals("0:10", main.getText());
+				assertTrue(detail.getText().isBlank());
+				clock.message("The Grizzled Baron has beaten Shoyoo!", 480_000);
+				tick.invoke(tools, 483_000L);
+				assertEquals("1:12", main.getText());
+				assertTrue(detail.getText().isBlank());
+				var position = GuiTestFixture.field(tools, "comboTimerPlace", JComboBox.class);
+				position.setSelectedItem(WoodhallowTools.TIMERS_BOTTOM);
+				tick.invoke(tools, 484_000L);
+				assertFalse(bar.isVisible());
+				position.setSelectedItem(WoodhallowTools.TIMERS_TOP);
+				tick.invoke(tools, 485_000L);
+				assertTrue(bar.isVisible());
+				clock.message(END, 486_000);
+				tick.invoke(tools, 487_000L);
+				assertFalse(bar.isVisible());
+			} catch (ReflectiveOperationException e) { throw new AssertionError(e); }
+		});
+	}
+
+	@Test void showsOnlyTheBoutTimerAndCountdownAtTheLeftInBothPositions() throws Exception {
 		var prefs = new MemoryPreferences(null, "");
 		try {
 			SwingUtilities.invokeAndWait(() -> {
@@ -272,6 +389,9 @@ class BaronClockTest {
 				var tools = new WoodhallowTools(null, new JTabbedPane(), prefs, clock, new ActivityTracker(null, clock),
 						new JPanel(), new JPanel(), new JPanel());
 				tools.forageBar();
+				var row = new JPanel(); row.setLayout(new BoxLayout(row, BoxLayout.X_AXIS));
+				row.add(new JButton("Scan"));
+				tools.addToScanRow(row);
 				try {
 					var tick = WoodhallowTools.class.getDeclaredMethod("updateRumble", long.class); tick.setAccessible(true);
 					var label = WoodhallowTools.class.getDeclaredField("baronStatus"); label.setAccessible(true);
@@ -281,19 +401,30 @@ class BaronClockTest {
 					clock.baron().observeScene("Idle", -1, 20_000);
 					clock.baron().observeScene("Mystery", 123, 20_000);
 					tick.invoke(tools, 20_000L);
-					assertTrue(((JLabel)label.get(tools)).getText().contains("Jice fighting"));
-					assertTrue(((JLabel)label.get(tools)).getText().endsWith("0:06"));
+					assertFalse(((JLabel)label.get(tools)).isVisible(), "no duplicate champion status beside the timer");
 					assertEquals("0:06", ((JLabel)bottom.get(tools)).getText());
+					assertTrue(GuiTestFixture.field(tools, "scanShorthand", JLabel.class).getText().isBlank());
+					assertSame(bottom.get(tools), row.getComponent(0));
+					for (int width : new int[]{100, 140, 180, 250}) {
+						row.setSize(width, 30); row.doLayout();
+						JLabel timer = (JLabel) bottom.get(tools);
+						assertEquals(0, timer.getX());
+						assertTrue(timer.getWidth() >= timer.getPreferredSize().width, "timer clipped at " + width);
+					}
+					JPanel bar = GuiTestFixture.field(tools, "forageBar", JPanel.class);
+					bar.setSize(100, 30); bar.doLayout();
+					JLabel topTimer = GuiTestFixture.field(tools, "labelForage", JLabel.class);
+					assertEquals(6, topTimer.getX());
+					assertTrue(topTimer.getWidth() >= topTimer.getPreferredSize().width);
 					var states = WoodhallowTools.class.getDeclaredField("baronActivities"); states.setAccessible(true);
 					String stateText = ((JTextArea) states.get(tools)).getText();
 					assertTrue(stateText.contains("TH: Other"));
-					assertTrue(stateText.contains("Rumbling: Jice"));
+					assertFalse(stateText.contains("Jice"));
 					assertTrue(stateText.contains("Waiting: Idle"));
 					assertTrue(stateText.contains("Activity 123: Mystery"));
 					clock.message(TIRED, 105_000);
 					tick.invoke(tools, 110_000L);
-					assertTrue(((JLabel)label.get(tools)).isVisible());
-					assertTrue(((JLabel)label.get(tools)).getText().contains("Next bout ~0:19"));
+					assertFalse(((JLabel)label.get(tools)).isVisible());
 					assertEquals("Next ~0:19", ((JLabel)bottom.get(tools)).getText());
 					clock.message("Grizzled Baron says, \"Other! Step up an' face me!\"", 129_000);
 					var local = WoodhallowTools.class.getDeclaredField("rumbleClock"); local.setAccessible(true);
@@ -301,7 +432,7 @@ class BaronClockTest {
 					localClock.feed("Reporting ready data.HaulObject:3(Jice):0.", 130_000);
 					assertEquals(-1, localClock.elapsed(170_000));
 					tick.invoke(tools, 170_000L);
-					assertTrue(((JLabel)label.get(tools)).getText().contains("Other fighting 0:41"));
+					assertFalse(((JLabel)label.get(tools)).isVisible());
 					assertEquals("0:41", ((JLabel)bottom.get(tools)).getText());
 					clock.message(END, 200_000);
 					tick.invoke(tools, 201_000L);

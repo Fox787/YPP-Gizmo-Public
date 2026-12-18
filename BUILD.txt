@@ -128,11 +128,12 @@ Options > Scan & output:
   e.g. B, 4T, S. Hover over a strategy for its full wording and the move key.
 Gameplay options are grouped into Woodhallow, Rumble, and Timers & sounds. Dnav timing
 fields appear only with Dnav strategies enabled. Copy as /ve appears with Auto-copy;
-the missing chest prompt and text-copy folder appear
+the chest total prompt and text-copy folder appear
 with booty export. Hiding these controls preserves their saved values.
-The missing chest prompt asks for small, medium and large counts and requires their sum
-to match the shortfall. JSON arrays use largest-to-smallest order: additional_chests
-stores the entered counts and total_chests_taken_aboard includes the logged cargo.
+The chest total prompt asks for the total small, medium and large counts for the whole division.
+Their sum must match the opened chests, and each size must cover its logged cargo. Missing amounts
+are calculated automatically. JSON arrays use largest-to-smallest order: additional_chests
+stores the calculated additions and total_chests_taken_aboard stores the entered totals.
 Original taken_aboard and chat evidence remain unchanged. The text copy shows the added
 counts and division total in small-medium-large order. Rescans preserve these counts;
 an older count-only linked run can be completed by rescanning the same division.
@@ -146,7 +147,8 @@ sounds use the same compact subsection headings without extra foldouts.
 - Measured station visits shorter than two seconds are excluded from scoring and copied scans.
   Exactly two seconds qualifies. Unmeasured visits remain eligible; raw run logs retain the data.
 
-Woodhallow also shows the forest round, then the Baron's bout number and current champion.
+Woodhallow also shows the forest round, then a Baron timer without champion names.
+The timer is leftmost in both timer positions so it remains visible in narrow windows.
 Elapsed fight time runs for every Baron champion, including while you are hauling. It starts
 from the champion's chat announcement and resets for the next bout. The first bout uses an
 estimated start (marked ~) unless your own puzzle log supplies its actual start.
@@ -159,14 +161,16 @@ slots even before they have a published benchmark. Crew size counts every pirate
 TH claims list the haulers with their own contributions. Existing benchmarks alert live;
 empty slots retain the best result until the run ends, following the other DR record alerts.
 Your own haul time comes from puzzle entry/exit logs. Other pirates use the same scene polling as Dnav/forage:
-TH (activity 51), rumbling (42), and waiting are timed separately, including during a bout.
+TH (activity 51), rumbling (42), foraging (56), and waiting are timed separately, including during a bout.
 Only observed hauling counts towards TH minutes. Missing scene coverage leaves the rate
 unknown. The timer area lists the current states. Run files save champions, bout times and
 the activity timeline, with time_source set to scene_activity for scene-timed TH rows.
 Unrecognised scene values appear as Activity <number> instead of Waiting. Every timeline
 visit saves its raw activity_code and timestamps, with separate visits when the number changes.
 Unknown activity intervals leave scene-based TH rates unknown until their meaning is mapped.
-The final haul report can auto scan when the Baron sends the crew away.
+During Baron hauling, auto scan checks for the TH duty report every 100 ms and keeps its latest
+displayed rows. The final report is processed as soon as the Baron sends the crew away, even if
+the report was dismissed in the meantime. TH has no lair-style three-second fallback delay.
 
 Options > Timers & sounds has separate den, vampire lair and CI warning switches. Warnings
 use 30 seconds before the forage/haul deadline, including the vampire scene's live haul timer.

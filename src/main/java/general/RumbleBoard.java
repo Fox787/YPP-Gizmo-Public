@@ -2,6 +2,10 @@ package main.java.general;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.MouseEvent;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -83,7 +87,7 @@ public final class RumbleBoard extends JComponent {
 
 	public RumbleBoard() {
 		setPreferredSize(new Dimension(150, 20 * ROW_H + 4));
-		HoverText.set(this, "Groups charged (left), drop-off (inside). Dotted line: max damage (10 rows blocked) at Woodhallow. Yellow/orange: recommended window (75% of it once no elite werewolves are left).");
+		HoverText.set(this, "Groups charged (left), drop-off (inside). Hover over a band for all values. Dotted line: max damage (10 rows blocked) at Woodhallow. Yellow/orange: recommended window (75% of it once no elite werewolves are left).");
 		setAlignmentX(Component.LEFT_ALIGNMENT);
 		Font f = UIManager.getFont("Label.font");
 		setFont(f != null ? f : new Font(Font.DIALOG, Font.PLAIN, 11));
@@ -156,6 +160,41 @@ public final class RumbleBoard extends JComponent {
 		return e.getValue()[1];
 	}
 
+	private record Band(int groups, int[] data, int top, int bottom, Color colour) {
+		int height() { return bottom - top; }
+		int centre() { return (top + bottom) / 2; }
+	}
+
+	/** Keep the full twenty-row scale; only the bands' heights change with the window. */
+	private List<Band> bands(int height) {
+		List<Band> bands = new ArrayList<>();
+		double rowH = Math.max(0, height - 4) / 20.0;
+		boolean colourGold = false, greyLight = false;
+		for (Map.Entry<Integer, int[]> e : TABLE.get(minute).entrySet()) {
+			int[] d = e.getValue();
+			Color c;
+			if (inWindow(d[1], maxDamage)) { c = colourGold ? GOLD : YELLOW; colourGold = !colourGold; }
+			else { c = greyLight ? LIGHT_GREY : GREY; greyLight = !greyLight; }
+			int top = 2 + (int) Math.round((20 - d[1]) * rowH);
+			int bottom = 2 + (int) Math.round((20 - d[1] + d[2]) * rowH);
+			bands.add(new Band(e.getKey(), d, top, bottom, c));
+		}
+		return bands;
+	}
+
+	@Override
+	public String getToolTipText(MouseEvent event) {
+		Insets in = getInsets();
+		int x = event.getX() - in.left, y = event.getY() - in.top;
+		int width = getWidth() - in.left - in.right;
+		if (x >= 0 && x < width) for (Band band : bands(getHeight() - in.top - in.bottom)) {
+			if (y >= band.top && y < band.bottom)
+				return "<html>" + band.groups + " charged groups<br>"
+						+ band.data[1] + " rows sent<br>" + band.data[0] + " drop-off</html>";
+		}
+		return super.getToolTipText(event);
+	}
+
 	@Override
 	protected void paintComponent(Graphics g0) {
 		Graphics2D g = (Graphics2D) g0.create();
@@ -167,44 +206,57 @@ public final class RumbleBoard extends JComponent {
 		g.translate(in.left, in.top);
 		g.setColor(BG);
 		g.fillRect(0, 0, w, hgt);
-		// Below the compact height, scale the entire board uniformly so all 20 rows fit.
-		// Centre the narrower drawing horizontally; keep the full-size layout when there is room.
-		double scale = Math.min(1.0, hgt / (double) (20 * ROW_H + 4));
-		g.translate(w * (1 - scale) / 2, 0);
-		g.scale(scale, scale);
-		// Fill taller spaces with larger rows; compact rows and labels shrink together above.
-		int rowH = Math.max(ROW_H, (hgt - 4) / 20);
-		float big = Math.max(9f, Math.min(16f, rowH * 0.8f)), small = Math.max(8f, Math.min(14f, rowH * 0.7f));
-		int left = (int) (big * 2.2f), barW = Math.max(40, w - left - 4);
-		int y = 2 + 20 * rowH;
-		boolean colourGold = false, greyLight = false;
+		if (hgt <= 4) { g.dispose(); return; }
+		double rowH = (hgt - 4) / 20.0;
+		float big = Math.max(11f, Math.min(16f, (float) rowH * 0.8f));
+		float small = Math.max(10f, Math.min(14f, (float) rowH * 0.7f));
 		Font groups = getFont().deriveFont(Font.BOLD, big), drop = getFont().deriveFont(small);
-		for (Map.Entry<Integer, int[]> e : TABLE.get(minute).entrySet()) {
-			int[] d = e.getValue();   // drop_off, rows, difference, base_width
-			int h = d[2] * rowH;
-			y -= h;
-			Color c;
-			if (inWindow(d[1], maxDamage)) { c = colourGold ? GOLD : YELLOW; colourGold = !colourGold; }
-			else { c = greyLight ? LIGHT_GREY : GREY; greyLight = !greyLight; }
-			g.setColor(c);
-			g.fillRect(left, y, barW, h);
+		FontMetrics groupMetrics = g.getFontMetrics(groups), dropMetrics = g.getFontMetrics(drop);
+		int left = groupMetrics.stringWidth("18") + 9, barW = w - left - 4;
+		if (barW <= 0) { g.dispose(); return; }
+		List<Band> bands = bands(hgt);
+		for (Band band : bands) {
+			if (band.height() <= 0) continue;
+			g.setColor(band.colour);
+			g.fillRect(left, band.top, barW, band.height());
 			g.setColor(Color.BLACK);
-			g.drawRect(left, y, barW, h);
-			g.setFont(groups);
-			g.setColor(c);
-			g.drawString(String.valueOf(e.getKey()), 1, y + Math.round(big));
-			if (h >= small) {
-				g.setFont(drop);
-				g.setColor(Color.BLACK);
-				g.drawString(String.valueOf(d[0]), left + 3, y + Math.round(small));
-			}
+			// A single separator leaves more colour visible in the thinnest bands.
+			if (band.height() > 2) g.drawLine(left, band.bottom - 1, left + barW - 1, band.bottom - 1);
 		}
 		if (werewolfFight) {
 			// Max damage blocks the top 10 rows: a dotted line 10 rows down.
-			int ly = 2 + MAX_DAMAGE_ROWS * rowH;
+			int ly = 2 + (int) Math.round(MAX_DAMAGE_ROWS * rowH);
 			g.setColor(Color.WHITE);
 			g.setStroke(new BasicStroke(2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10f, new float[]{5f, 3f}, 0f));
 			g.drawLine(left, ly, left + barW, ly);
+		}
+		g.setStroke(new BasicStroke(1f));
+		g.setFont(drop);
+		g.setColor(Color.BLACK);
+		for (Band band : bands) {
+			if (band.height() >= dropMetrics.getHeight() + 2)
+				g.drawString(String.valueOf(band.data[0]), left + 4,
+						band.centre() + (dropMetrics.getAscent() - dropMetrics.getDescent()) / 2);
+		}
+		// Label the highlighted window's endpoints first, then fit the other counts without overlap.
+		List<Band> highlighted = bands.stream().filter(b -> inWindow(b.data[1], maxDamage)).toList();
+		List<Band> candidates = new ArrayList<>(bands);
+		candidates.sort(Comparator.comparingInt((Band b) -> highlighted.isEmpty() ? 1
+				: b == highlighted.get(0) || b == highlighted.get(highlighted.size() - 1) ? 0
+				: highlighted.contains(b) ? 1 : 2).thenComparing(Comparator.comparingInt(Band::height).reversed()));
+		List<Integer> labelCentres = new ArrayList<>();
+		g.setFont(groups);
+		int labelH = groupMetrics.getHeight();
+		for (Band band : candidates) {
+			int centre = Math.max(labelH / 2, Math.min(hgt - (labelH + 1) / 2, band.centre()));
+			if (band.height() <= 0 || hgt < labelH
+					|| labelCentres.stream().anyMatch(y -> Math.abs(y - centre) < labelH + 1)) continue;
+			labelCentres.add(centre);
+			g.setColor(inWindow(band.data[1], maxDamage) ? band.colour : LIGHT_GREY);
+			g.drawString(String.valueOf(band.groups), left - 7 - groupMetrics.stringWidth(String.valueOf(band.groups)),
+					centre + (groupMetrics.getAscent() - groupMetrics.getDescent()) / 2);
+			// A tick pins the label to its band's actual centre, including near the top and bottom.
+			g.drawLine(left - 4, band.centre(), left - 2, band.centre());
 		}
 		g.dispose();
 	}

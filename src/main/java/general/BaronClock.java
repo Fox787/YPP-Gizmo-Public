@@ -13,9 +13,9 @@ final class BaronClock {
 	static final long BETWEEN_BOUTS_MS = 24_000;
 	// YoOccupantInfo.activity values, confirmed by the Dec 17 Emerald timeline and puzzle logs.
 	// These are activity codes, not indices in the client's activity icon set.
-	static final int HAUL_ACTIVITY = 51, RUMBLE_ACTIVITY = 42;
+	static final int HAUL_ACTIVITY = 51, RUMBLE_ACTIVITY = 42, FORAGE_ACTIVITY = 56;
 	static final long SCENE_GAP_MS = 2_000;
-	enum Activity { HAULING, RUMBLING, WAITING, UNKNOWN }
+	enum Activity { HAULING, RUMBLING, FORAGING, WAITING, UNKNOWN }
 	record Visit(String pirate, Activity activity, Integer code, long start, long end) { }
 	private static final class SceneState {
 		final List<Visit> visits = new ArrayList<>();
@@ -142,7 +142,8 @@ final class BaronClock {
 	private void observeScene(String pirate, Integer code, long now) {
 		if (!active() || now < start) return;
 		Activity activity = code == null || code == -1 ? Activity.WAITING
-				: code == HAUL_ACTIVITY ? Activity.HAULING : code == RUMBLE_ACTIVITY ? Activity.RUMBLING : Activity.UNKNOWN;
+				: code == HAUL_ACTIVITY ? Activity.HAULING : code == RUMBLE_ACTIVITY ? Activity.RUMBLING
+				: code == FORAGE_ACTIVITY ? Activity.FORAGING : Activity.UNKNOWN;
 		SceneState state = sceneStates.computeIfAbsent(pirate, unused -> new SceneState());
 		state.present = true;
 		if (state.firstSeen == 0) state.firstSeen = now;

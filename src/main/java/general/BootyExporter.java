@@ -26,8 +26,24 @@ public final class BootyExporter {
 
 	private static final int MIN_CHEST_GAP = 50;
 
-	record ChestGap(int opened, int logged) {
+	record ChestGap(int opened, int logged, int[] loggedTiers) {
+		ChestGap { loggedTiers = loggedTiers.clone(); }
+		@Override public int[] loggedTiers() { return loggedTiers.clone(); }
 		int missing() { return opened - logged; }
+
+		/** Entered division totals and returned additions both use largest-to-smallest order. */
+		int[] additionalFromTotals(int[] totals) {
+			if (totals == null || totals.length != 3 || java.util.Arrays.stream(totals).anyMatch(n -> n < 0)
+					|| java.util.Arrays.stream(totals).asLongStream().sum() != opened)
+				throw new IllegalArgumentException("Enter whole, non-negative totals adding up to " + opened + ".");
+			int[] additional = new int[3];
+			for (int tier = 0; tier < 3; tier++) {
+				if (totals[tier] < loggedTiers[tier])
+					throw new IllegalArgumentException("Each chest total must be at least the count already in the chat log.");
+				additional[tier] = totals[tier] - loggedTiers[tier];
+			}
+			return additional;
+		}
 	}
 
 	public static final class Result {
@@ -73,7 +89,12 @@ public final class BootyExporter {
 		long logged = chat.takenAboard.values().stream().mapToLong(Integer::longValue).sum();
 		long missing = chat.chestsOpened - logged;
 		if (missing < MIN_CHEST_GAP) return null;
-		return new ChestGap(chat.chestsOpened, (int) logged);
+		int[] loggedTiers = new int[3];
+		chat.takenAboard.forEach((name, count) -> {
+			int tier = ChatLog.chestTier(name);
+			if (tier >= 0) loggedTiers[tier] += count;
+		});
+		return new ChestGap(chat.chestsOpened, (int) logged, loggedTiers);
 	}
 
 	static synchronized Result export(BootyDivision division, Path textFolder, Function<ChestGap, int[]> addMissingRun)

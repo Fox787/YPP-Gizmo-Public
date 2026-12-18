@@ -221,6 +221,37 @@ class BootyExportTest {
 	}
 
 	@Test
+	void acceptsWholeDivisionTotalsAndExportsOnlyTheCalculatedShortfall() throws IOException {
+		Path previousFolder = GameLog.dataFolder();
+		GameLog.setDataFolder(folder);
+		try {
+			BootyDivision division = gapDivision(1938, 543);
+			division.chat.takenAboard.put("lunar lockers", 292);
+			division.chat.takenAboard.put("dire chests", 161);
+			BootyExporter.Result saved = BootyExporter.export(division, folder.resolve("text"), gap -> {
+				assertEquals(942, gap.missing());
+				return gap.additionalFromTotals(new int[]{292, 575, 1071});
+			});
+			assertArrayEquals(new int[]{131, 283, 528}, division.additionalChests);
+			assertArrayEquals(new int[]{292, 575, 1071}, division.totalChestTiers());
+			String json = Files.readString(saved.jsonl);
+			assertTrue(json.contains("\"additional_chests\":[131,283,528]"));
+			assertTrue(json.contains("\"total_chests_taken_aboard\":[292,575,1071]"));
+			assertTrue(Files.readString(saved.text).contains("1071-575-292"));
+			assertTrue(Files.readString(division.runFiles.get(0)).contains("\"chest_count\":942"));
+			assertEquals(Map.of("wolf boxes", 543, "lunar lockers", 292, "dire chests", 161), division.chat.takenAboard);
+		} finally { GameLog.setDataFolder(previousFolder); }
+	}
+
+	@Test
+	void rejectsDivisionTotalsThatDisagreeWithOpenedOrLoggedChests() {
+		BootyExporter.ChestGap gap = BootyExporter.chestGap(latestDivision().chat);
+		for (int[] invalid : List.of(new int[]{1730}, new int[]{-1, 420, 1311}, new int[]{214, 522, 993},
+				new int[]{160, 522, 1048}, new int[]{214, 419, 1097}, new int[]{214, 797, 719}))
+			assertThrows(IllegalArgumentException.class, () -> gap.additionalFromTotals(invalid));
+	}
+
+	@Test
 	void skippingStillExportsTheDivision(@TempDir Path folder) throws IOException {
 		Path previousFolder = GameLog.dataFolder();
 		GameLog.setDataFolder(folder);

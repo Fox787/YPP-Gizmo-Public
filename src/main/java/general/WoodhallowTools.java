@@ -191,13 +191,12 @@ final class WoodhallowTools {
 	}
 
 	/**
-	 * Adds the timer and the shorthand beside it ("1:00 (15-16)"), right-aligned in the Scan button's row,
-	 * with the homunculus counter's Copy and Reset before them while the counter shows.
+	 * Keeps the timer first in the Scan row so buttons and secondary text cannot push it off the edge.
 	 */
 	void addToScanRow(JPanel row) {
+		row.add(scanTimer, 0);
+		row.add(Box.createHorizontalStrut(5), 1);
 		row.add(Box.createHorizontalGlue());
-		row.add(scanTimer);
-		row.add(Box.createHorizontalStrut(5));
 		row.add(scanShorthand);
 		row.add(Box.createHorizontalStrut(6));
 	}
@@ -211,12 +210,10 @@ final class WoodhallowTools {
 		int bout = baron.boutNumber();
 		long next = baron.nextAt();
 		if (next > 0) return "Baron round " + bout + " done · Next bout ~" + clock(Math.max(0, next - now + 999) / 1000);
-		String champion = baron.champion();
 		BaronClock.BoutTimer timer = baron.boutTimer(now);
 		if (timer == null) return "Baron round " + bout + " · Starting";
 		if (timer.finished()) return "Baron round " + bout + " done · " + boutTime(timer);
-		return "Baron round " + bout + (champion.isEmpty() ? " · Fighting" : " · " + champion + " fighting")
-				+ " " + boutTime(timer);
+		return boutTime(timer) + " · Baron round " + bout;
 	}
 
 	private static String boutTime(BaronClock.BoutTimer timer) {
@@ -243,8 +240,6 @@ final class WoodhallowTools {
 			BaronClock.BoutTimer boutTimer = stationClock.baron().boutTimer(now);
 			left = next > 0 ? "Next ~" + clock(Math.max(0, next - now + 999) / 1000)
 					: boutTimer == null ? "Starting" : boutTime(boutTimer);
-			right = "Baron " + stationClock.baron().boutNumber();
-			if (next == 0 && !stationClock.baron().champion().isEmpty()) right += " · " + stationClock.baron().champion();
 			leftTip = baronStatus.getToolTipText();
 			rightTip = baronActivities.getText();
 		} else if (elapsed >= 0) {
@@ -702,15 +697,15 @@ final class WoodhallowTools {
 
 	private void updateRumble(long now) {
 		baronStatus.setText(baronText(now));
-		baronStatus.setVisible(stationClock.inDen() && timersTop());
+		baronStatus.setVisible(stationClock.inDen() && !stationClock.baron().active() && timersTop());
 		Map<String, BaronClock.Activity> activities = stationClock.baron().activities(now);
 		List<String> activityLines = new ArrayList<>();
 		for (BaronClock.Activity activity : BaronClock.Activity.values()) {
-			if (activity == BaronClock.Activity.UNKNOWN) continue;
+			if (activity == BaronClock.Activity.UNKNOWN || activity == BaronClock.Activity.RUMBLING) continue;
 			String names = String.join(", ", activities.entrySet().stream().filter(e -> e.getValue() == activity)
 					.map(Map.Entry::getKey).toList());
 			if (!names.isEmpty()) activityLines.add((activity == BaronClock.Activity.HAULING ? "TH: "
-					: activity == BaronClock.Activity.RUMBLING ? "Rumbling: " : "Waiting: ") + names);
+					: activity == BaronClock.Activity.FORAGING ? "Foraging: " : "Waiting: ") + names);
 		}
 		Map<String, Integer> activityCodes = stationClock.baron().activityCodes(now);
 		Map<Integer, List<String>> unknown = new java.util.TreeMap<>();
@@ -761,10 +756,12 @@ final class WoodhallowTools {
 		long lairLeft = stationClock.lairTimerEnd() - now;
 		boolean lairRound = shownForageLeft < 0 && lairRoundOn(lairLeft);
 		long barLeft = lairRound ? lairLeft : shownForageLeft;
-		boolean rumbleOn = elapsed >= 0 && timersTop();
+		boolean baronOn = stationClock.baron().active() && timersTop();
+		boolean rumbleOn = !baronOn && elapsed >= 0 && timersTop();
 		boolean foraging = elapsed < 0 && barLeft >= 0 && timersTop();
 		updateTimerBar(rumbleOn);
-		if (!rumbleOn) updateForageBar(barLeft, lairRound, foraging, plankAlert, plankText, plank, toPlank);
+		if (baronOn) updateBaronBar(now);
+		else if (!rumbleOn) updateForageBar(barLeft, lairRound, foraging, plankAlert, plankText, plank, toPlank);
 		// The Rumble tab is the board.
 		int index = tabbedPane.indexOfComponent(panelRumble);
 		if (board && index < 0) {
@@ -801,6 +798,29 @@ final class WoodhallowTools {
 				labelRumbleShorthand.setText(groups);
 			}
 		}
+	}
+
+	/** Baron bouts run island-wide, including the first champion while this client is hauling. */
+	private void updateBaronBar(long now) {
+		BaronClock baron = stationClock.baron();
+		long next = baron.nextAt();
+		BaronClock.BoutTimer timer = baron.boutTimer(now);
+		labelForage.setText(next > 0 ? "Next ~" + clock(Math.max(0, next - now + 999) / 1000)
+				: timer == null ? "Starting" : boutTime(timer));
+		labelForageDetail.setText(" ");
+		labelForage.setForeground(labelWolvesLeftColor);
+		labelForageDetail.setForeground(shorthandColor);
+		labelForageDetail.setHorizontalAlignment(SwingConstants.RIGHT);
+		BorderLayout layout = (BorderLayout) forageBar.getLayout();
+		if (!BorderLayout.WEST.equals(layout.getConstraints(labelForage))) {
+			forageBar.remove(labelForage);
+			forageBar.add(labelForage, BorderLayout.WEST);
+			forageBar.revalidate();
+		}
+		HoverText.set(forageBar, baronStatus.getToolTipText());
+		HoverText.set(labelForage, baronStatus.getToolTipText());
+		HoverText.set(labelForageDetail, baronStatus.getToolTipText());
+		forageBar.setVisible(true);
 	}
 
 	/** Puts the rumble's labels in the timer bar during a rumble (and shows it), the forage ones otherwise. */
