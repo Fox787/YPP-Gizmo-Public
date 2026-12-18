@@ -9,7 +9,8 @@ import java.util.PriorityQueue;
 
 /**
  * Solo Dnav plan from the crew size and the fray, using the exact (unrounded) size of the wave:
- *   pack     = max(crew, 4) x 1.3^(fray - 1), not rounded
+ *   crew base = max(crew, 4) up to six; 6 + 0.6 x (crew - 6) above six
+ *   pack     = crew base x 1.3^(fray - 1), not rounded
  *   total    = 200 points x pack x werewolf share (0.4 + 0.1 x fray)
  *   cleared  once less than half a werewolf (100 points) is left, so needed = total - 100
  * Boards are worth 71 for the first scoring board, 125 after singles/doubles/Booches and 173 after
@@ -51,7 +52,7 @@ final class DnavPlan {
 
 	/** The pack before rounding: the wave's real size uses it as it is. */
 	static double pack(int crew, int fray) {
-		return Math.max(crew, 4) * Math.pow(1.3, fray - 1);
+		return DnavForecast.packRaw(crew, fray);
 	}
 
 	static double share(int fray) { return 0.4 + 0.1 * fray; }

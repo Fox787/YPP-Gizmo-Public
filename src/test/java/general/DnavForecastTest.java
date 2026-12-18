@@ -6,6 +6,36 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class DnavForecastTest {
 	@Test
+	void largerCrewsUseThePostUpdatePackBase() {
+		int[] crews = {1, 4, 5, 6, 7, 8, 9, 12};
+		double[] bases = {4, 4, 5, 6, 6.6, 7.2, 7.8, 9.6};
+		for (int i = 0; i < crews.length; i++) {
+			assertEquals(bases[i], DnavForecast.packRaw(crews[i], 1), 1e-9);
+			assertEquals(bases[i], DnavPlan.pack(crews[i], 1), 1e-9);
+		}
+		assertEquals(24.505338, DnavForecast.packRaw(7, 6), 1e-9);
+		assertEquals(26.733096, DnavForecast.packRaw(8, 6), 1e-9);
+		assertEquals(28.960854, DnavForecast.packRaw(9, 6), 1e-9);
+		assertEquals(0.4, DnavForecast.werewolfOdds(7, 1).get(3), 1e-9);
+		assertEquals(0.6, DnavForecast.werewolfOdds(7, 1).get(4), 1e-9);
+	}
+
+	@Test
+	void forecastsPlansAndChatFloorsUseTheReducedScoreTargets() {
+		int[] crews = {6, 7, 8, 9};
+		double[] targets = {836, 929.6, 1023.2, 1116.8};
+		for (int i = 0; i < crews.length; i++) {
+			assertEquals(targets[i], DnavPlan.needed(crews[i], 2), 1e-9);
+			assertEquals(targets[i], DnavForecast.during(1, crews[i], 0, 1000).neededPoints, 1e-9);
+			assertEquals(targets[i], DnavForecast.waveFloor(crews[i], 2, 0), 1e-9);
+		}
+		var lastWave = DnavForecast.during(5, 7, 0, 1000);
+		assertEquals(4801.0676, lastWave.neededPoints, 1e-9);
+		assertEquals(39, lastWave.needed);
+		assertEquals(288064, lastWave.clearMs);
+	}
+
+	@Test
 	void takesTheWorstOrderOfTheMoonsFromTheFixedOpening() {
 		assertEquals(213.0, DnavForecast.navPoints(new int[]{0, 0, 1}));
 		assertEquals(732.0, DnavForecast.navPoints(new int[]{0, 0, 2}));

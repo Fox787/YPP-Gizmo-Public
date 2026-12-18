@@ -1,14 +1,15 @@
 package main.java.general;
 
 /**
- * During a Woodhallow rumble, a forecast for the Dnav stations that follow it, using the community
- * sheet's pack model as Thalassa implements it (werewolves.py pack_size / duty_seconds):
- *   wolves(people, fray)  = max(people, 4) x 1.3^(fray - 1)
+ * During a Woodhallow rumble, a forecast for the Dnav stations that follow it:
+ *   crew base             = max(people, 4) up to six; 6 + 0.6 x (people - 6) above six
+ *   wolves(people, fray)   = crew base x 1.3^(fray - 1)
  *   werewolves            = rounded pack x share (0.4 + 0.1 x fray), rounded half up
- *   Dnav score needed     = werewolves x 200 points / 125 points per score = 1.6 per werewolf
+ *   Dnav score needed     = (unrounded werewolves x 200 - 100) / 125 points per score
  *   stations after fray n = 2:00 if n = 1, else 2:00 + 3:00 x survivors / people
  * The stations after fray n prepare fray n + 1. The team's pace is the navigators' score per
- * minute from the last duty report.
+ * minute from the last duty report. The larger-crew base is inferred from post-17 December 2026
+ * packs; score targets apply the same base to the navigation wave.
  */
 public final class DnavForecast {
 
@@ -37,7 +38,8 @@ public final class DnavForecast {
 	public java.util.Map<Integer, Double> odds;
 
 	public static double packRaw(int people, int fray) {
-		return Math.max(people, 4) * Math.pow(1.3, fray - 1);
+		double crewBase = people > 6 ? 6 + 0.6 * (people - 6) : Math.max(people, 4);
+		return crewBase * Math.pow(1.3, fray - 1);
 	}
 
 	/**

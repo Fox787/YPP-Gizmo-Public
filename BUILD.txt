@@ -100,6 +100,10 @@ Options > Scan & output:
   more scans are queued. A copied piece expires after five seconds without a paste or send;
   a paste shortcut renews that five-second window. Expiry cancels the remaining queue and
   stops the helper, leaving the current clipboard text intact. It records no typed text.
+- Dnav score targets and pack forecasts use the inferred post-17 December crew scaling:
+  max(crew, 4) through six pirates, then 6 + 0.6 x (crew - 6). Seven/eight/nine pirates
+  therefore use bases 6.6/7.2/7.8, with the existing 1.3 growth per fray. The same base
+  feeds solo strategies, next-wave forecasts and chat-derived navigation point floors.
 - Dnav move times have Starting and Consecutive columns, in seconds (decimals such as 37.3
   are supported and saved). Starting is the first
   scoring move; Consecutive is every later move, even after a different move type. Existing

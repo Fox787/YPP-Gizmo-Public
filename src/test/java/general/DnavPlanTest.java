@@ -203,6 +203,14 @@ class DnavPlanTest {
 	}
 
 	@Test
+	void sevenPiratesCanClearTheLastWaveWithTenTriples() {
+		var plan = DnavPlan.options(DnavPlan.needed(7, 6), 40, 12).get(0);
+		assertEquals("10T", plan.compactName());
+		assertEquals(4884, plan.points());
+		assertTrue(plan.points() >= DnavPlan.needed(7, 6));
+	}
+
+	@Test
 	void stepsTrackTheBoards() {
 		DnavPlan.Line l = DnavPlan.line(true, 2, true, 40, 12);
 		assertEquals(List.of(0, 213, 732, 905), l.steps().stream().map(DnavPlan.Step::points).toList());
