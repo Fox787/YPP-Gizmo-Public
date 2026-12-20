@@ -66,9 +66,8 @@ $jar = Join-Path $dist "Gizmo.jar"
 if ($LASTEXITCODE -ne 0) { throw "jar failed" }
 Write-Host "Built $jar"
 
-# A separate entry point for game runtimes that omit java.instrument.
-$clientLauncher = Join-Path $dist "GizmoClientLauncher.jar"
-$launcherClass = $PackageRoot.Replace('.', '/') + "/general/GizmoClientLauncher.class"
-& (Join-Path $Jdk "bin\jar.exe") cfe $clientLauncher "$PackageRoot.general.GizmoClientLauncher" -C $out $launcherClass
-if ($LASTEXITCODE -ne 0) { throw "Client launcher jar failed" }
-Write-Host "Built $clientLauncher"
+Copy-Item -LiteralPath (Join-Path $root 'extra.txt') -Destination (Join-Path $dist 'extra.txt') -Force
+# Remove the obsolete build artifact so a release contains only the two installation files.
+$oldLauncher = Join-Path $dist 'GizmoClientLauncher.jar'
+if (Test-Path -LiteralPath $oldLauncher) { Remove-Item -LiteralPath $oldLauncher }
+Write-Host "Built $(Join-Path $dist 'extra.txt')"

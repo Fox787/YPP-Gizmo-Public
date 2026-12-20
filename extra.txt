@@ -1,0 +1,3 @@
+--add-modules=ALL-DEFAULT
+--module-path=%APPDIR%/Gizmo.jar
+--module=ypp.gizmo

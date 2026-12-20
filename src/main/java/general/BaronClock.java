@@ -15,6 +15,8 @@ final class BaronClock {
 	// These are activity codes, not indices in the client's activity icon set.
 	static final int HAUL_ACTIVITY = 51, RUMBLE_ACTIVITY = 42, FORAGE_ACTIVITY = 56;
 	static final long SCENE_GAP_MS = 2_000;
+	/** A brief polling stall can be estimated only when the known activity matches on both sides. */
+	static final long MATCHING_ACTIVITY_GAP_MS = 5_000;
 	enum Activity { HAULING, RUMBLING, FORAGING, WAITING, UNKNOWN }
 	record Visit(String pirate, Activity activity, Integer code, long start, long end) { }
 	private static final class SceneState {
@@ -108,9 +110,13 @@ final class BaronClock {
 	}
 
 	synchronized void gameLog(String line, long now) {
-		if (!active()) return;
+		// The game and chat logs are polled independently. The first haul can be ready
+		// before the drums-open chat arrives; retain its visits and clip them in timing().
 		var haul = HAUL_READY.matcher(line);
 		if (haul.find()) ownPuzzle(haul.group(1), "HaulObject", now);
+		else if (line.contains("Reporting ready ")) stopHaul(now);
+		if (line.contains("replaced=class com.threerings.piracy.puzzle.duty.haul.client.")) stopHaul(now);
+		if (!active()) return;
 		var ready = READY.matcher(line);
 		if (ready.find() && ready.group(1).contains("Grizzled Baron")) {
 			stopHaul(now);
@@ -123,11 +129,9 @@ final class BaronClock {
 				}
 			}
 		}
-		if (line.contains("replaced=class com.threerings.piracy.puzzle.duty.haul.client.")) stopHaul(now);
 	}
 	synchronized void ownPuzzle(String pirate, String object, long now) {
 		self = pirate == null ? "" : pirate;
-		if (!active()) return;
 		if ("HaulObject".equals(object)) {
 			if (ownHaulStart == 0) ownHaulStart = now;
 		} else stopHaul(now);
@@ -147,10 +151,14 @@ final class BaronClock {
 		SceneState state = sceneStates.computeIfAbsent(pirate, unused -> new SceneState());
 		state.present = true;
 		if (state.firstSeen == 0) state.firstSeen = now;
-		if (state.lastSeen != 0 && now - state.lastSeen > SCENE_GAP_MS) state.gap = true;
 		List<Visit> visits = state.visits;
 		Visit last = visits.isEmpty() ? null : visits.get(visits.size() - 1);
-		if (last != null && now - state.lastSeen <= SCENE_GAP_MS) {
+		long gap = now - state.lastSeen;
+		boolean matchingPause = last != null && gap <= MATCHING_ACTIVITY_GAP_MS
+				&& activity != Activity.UNKNOWN && last.activity() == activity && java.util.Objects.equals(last.code(), code);
+		if (state.lastSeen != 0 && gap > SCENE_GAP_MS && !matchingPause) state.gap = true;
+		if (last != null && last.activity() == activity && java.util.Objects.equals(last.code(), code)
+				&& now - state.lastSeen <= SCENE_GAP_MS) {
 			visits.set(visits.size() - 1, new Visit(pirate, last.activity(), last.code(), last.start(), now));
 		}
 		if (last == null || last.activity() != activity || !java.util.Objects.equals(last.code(), code) || now - state.lastSeen > SCENE_GAP_MS)
@@ -203,12 +211,22 @@ final class BaronClock {
 		SceneState state = sceneStates.get(pirate);
 		if (state == null || state.gap || state.firstSeen > start + SCENE_GAP_MS || until - state.lastSeen > SCENE_GAP_MS)
 			return new Timing(start, until, 0, false);
-		if (state.visits.stream().anyMatch(visit -> visit.activity() == Activity.UNKNOWN))
-			return new Timing(start, until, 0, false);
+		// Unmapped activities never count. Waiting rolls on only when hauling resumes or no station follows.
 		long ms = 0;
-		for (Visit visit : state.visits)
-			if (visit.activity() == Activity.HAULING)
+		for (int i = 0; i < state.visits.size(); i++) {
+			Visit visit = state.visits.get(i);
+			if (visit.start() >= until) break;
+			if (visit.activity() == Activity.HAULING) {
 				ms += Math.max(0, Math.min(until, visit.end()) - Math.max(start, visit.start()));
+				int next = i + 1;
+				while (next < state.visits.size() && state.visits.get(next).activity() == Activity.WAITING) next++;
+				boolean finished = next == state.visits.size() || state.visits.get(next).start() >= until;
+				if (finished || state.visits.get(next).activity() == Activity.HAULING) {
+					long resumedAt = finished ? until : state.visits.get(next).start();
+					ms += Math.max(0, Math.min(until, resumedAt) - Math.max(start, visit.end()));
+				}
+			}
+		}
 		return new Timing(start, until, ms, false);
 	}
 }

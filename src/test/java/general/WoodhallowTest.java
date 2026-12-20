@@ -211,9 +211,10 @@ class WoodhallowTest {
 		clock.message("The wolf-kin gather! 30 seconds!", 570_000);
 		tracker.trackSceneFrom(299_000);
 		tracker.observeSceneActivity("Other", 10, 302_000);
+		tracker.observeSceneActivity("Other", 10, 399_750);
 		tracker.observeSceneActivity("Other", 56, 400_000);
 		tracker.report(report, 600_000);
-		assertEquals(99_700, row(tracker, "Other", "Navigating").ms);
+		assertEquals(99_750, row(tracker, "Other", "Navigating").ms);
 		assertFalse(row(tracker, "Other", "Navigating").exact);
 		assertEquals(0, row(tracker, "Me", "Navigating").ms);
 		String ratings = RunLog.ratingsJsonl(tracker.lastPeriod());

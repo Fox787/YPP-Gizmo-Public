@@ -450,7 +450,7 @@ public final class VoyageRecords {
 		return compare(voyage, ocean, crewSize, kind, value, time, pirates, loot, pirateLoot, null);
 	}
 
-	/** TH claims list haulers only, with their exported scores; crewSize still includes every station. */
+	/** TH claims list haulers only, with their exported scores; crewSize is the full run's crew. */
 	synchronized String compare(String voyage, String ocean, int crewSize, String kind, int value,
 	                            String time, List<String> pirates, int[] loot, Map<String, int[]> pirateLoot,
 	                            List<Integer> suppliedScores) {

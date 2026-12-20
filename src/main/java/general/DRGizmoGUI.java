@@ -143,12 +143,15 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 	static final int AUTOSCAN_TICK_MS = 100;
 
 	private final ReportClipboard reportClipboard = new ReportClipboard();
+	private final Consumer<String> clipboardWriter;
+	private final Consumer<Boolean> clipboardHotkey;
+	private String clipboardProblem;
 	/** Ctrl+P anywhere copies the next queued piece; runs only while pieces are queued. */
 	private final GlobalCopyHotkey scanCopyHotkey = new GlobalCopyHotkey(this::copyNextPiece,
 			() -> reportClipboard.pasted(java.time.LocalDateTime.now()), message -> printStatus(message, true));
 
 	private void copyNextPiece() {
-		boolean copied = reportClipboard.advance(java.time.LocalDateTime.now(), DRGizmoGUI::copyToClipboard);
+		boolean copied = reportClipboard.advance(java.time.LocalDateTime.now(), clipboardWriter);
 		updateScanCopyHotkey();
 		if (!copied) return;
 		printStatus(reportClipboard.hasPending()
@@ -157,7 +160,7 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 	}
 
 	private void updateScanCopyHotkey() {
-		scanCopyHotkey.setActive(reportClipboard.hasPending());
+		clipboardHotkey.accept(reportClipboard.hasPending());
 	}
 
 	/** The text as one piece if it fits in a chat message, else whole lines packed into pieces that each fit. */
@@ -203,10 +206,24 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 
 	private void checkSent() {
 		if (reportClipboard.hasPending()) {
-			reportClipboard.update(stationClock.drainOwnChat(), java.time.LocalDateTime.now(),
-					DRGizmoGUI::copyToClipboard);
+			try {
+				ReportClipboard.CopyResult result = reportClipboard.update(stationClock.drainOwnChat(),
+						java.time.LocalDateTime.now(), clipboardWriter);
+				if (result == ReportClipboard.CopyResult.COPIED) {
+					clipboardProblem = null;
+				} else if (result == ReportClipboard.CopyResult.BUSY) {
+					reportClipboardProblem("Clipboard is busy; auto-copy will retry.");
+				}
+			} catch (RuntimeException error) {
+				reportClipboardProblem("Auto-copy failed: " + error + "; retrying.");
+			}
 		}
 		updateScanCopyHotkey();
+	}
+
+	private void reportClipboardProblem(String message) {
+		if (!message.equals(clipboardProblem)) printStatus(message, false);
+		clipboardProblem = message;
 	}
 
 	/** Auto scan is on and this is an activity it covers (RecordChecker.DEN / CI / LAIR). */
@@ -315,7 +332,6 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 			if (!autoScanWanted(activity)) return;        // not an activity the player opted into
 			if (RecordChecker.CI.equals(activity) && !autoScanTrigger.ciReportReady(now, end, key)) return;
 			autoScanTrigger.scanned(end);
-			printStatus("Auto scan: reading the " + (activity == null ? "" : activity + " ") + "duty report", false);
 			if (scanDebug.getDocument().getLength() != 0) printStatus(scanDebug.getText().stripTrailing(), true);
 			processDutyReport(found);
 			printStatus("", false);
@@ -392,11 +408,6 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 		String dataString = formatScanOutput(data, inline ? rates : null);
 		printStatus(dataString, false);
 		if (checkBoxDebug.isSelected() && timed != null) printStatus(ActivityTracker.describeTimes(timed), true);
-		//check for broken records, against the records for the activity this report is from
-		if (checkBoxBrokenRecordAlert.isSelected()) {
-			checkScanRecords(data);
-		}
-
 		if (checkBoxAutoCopy.isSelected()) {
 			// Copy as /ve: a Den report gets the short per-station chat form (with rates); CI and Lair
 			// reports are the scan output as shown, with /ve in front.
@@ -415,6 +426,14 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 			stationClock.drainOwnChat();
 			reportClipboard.replace(pieces);
 			checkSent();
+		}
+		// Record checks must not prevent the already-generated scan from being copied.
+		if (checkBoxBrokenRecordAlert.isSelected()) {
+			try {
+				checkScanRecords(data);
+			} catch (RuntimeException error) {
+				printStatus("Record check failed: " + error, false);
+			}
 		}
 	}
 
@@ -532,7 +551,7 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 				lines.add(voyageRecords.compare(voyage, ocean, 0, VoyageRecords.DR_NAV, t[0] + 2 * t[1] + 3 * t[2], time,
 						List.of(d.getName()), new int[]{0, 0, 0}));
 			}
-		lines.addAll(WoodhallowRecordChecks.haul(data, alerts, time));
+		lines.addAll(WoodhallowRecordChecks.haul(data, alerts, time, stationClock.recordEntry(arrival)));
 		if (!data.data.containsKey(RecordChecker.FORAGE)) {
 			printRecordLines(lines);
 			finishRunRecords(System.currentTimeMillis());
@@ -1419,6 +1438,13 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 
 
 	public DRGizmoGUI(Window window) {
+		this(window, DRGizmoGUI::copyToClipboard, null);
+	}
+
+	/** Allows isolated scan tests to use a fake clipboard and avoid starting a global key listener. */
+	DRGizmoGUI(Window window, Consumer<String> clipboardWriter, Consumer<Boolean> clipboardHotkey) {
+		this.clipboardWriter = clipboardWriter;
+		this.clipboardHotkey = clipboardHotkey == null ? scanCopyHotkey::setActive : clipboardHotkey;
 
 		this.window = window;
 		this.globalPrefs = DRGizmoMain.prefs; // Global prefs at root level
@@ -1532,7 +1558,7 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 			panelOutputButtonGeneral.add(horizontalOutput2);
 
 			buttonOutputAvg = new JButton("Averages");
-			HoverText.set(buttonOutputAvg, "Rank pirates by average Foraging or Treasure Haul score across their reports in the DR Tree.");
+			HoverText.set(buttonOutputAvg, "Rank pirates separately for Foraging, Treasure Haul, Carpentry and Dnav in the latest saved run, regardless of DR history.");
 			buttonOutputAvg.addActionListener(this);
 			buttonOutputAvg.setPreferredSize(new Dimension(80, 17));
 			buttonOutputAvg.setMinimumSize(new Dimension(80, 17));
@@ -1723,6 +1749,9 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 				@Override public void windowClosing(java.awt.event.WindowEvent ev) { woodhallowTools.stop(); }
 				@Override public void windowClosed(java.awt.event.WindowEvent ev) { woodhallowTools.stop(); }
 			});
+			activityTracker.setOnTimingWarning(message -> {
+				if (woodhallowTools.scorePerMinute()) printStatus(message, false);
+			});
 			activityTracker.setOnArrival(firstSinceStart -> {
 				if (stationClock.lastArrival("woodhallow") != 0) return;
 				if (firstSinceStart) runLog.startNewRunUnlessRecent();
@@ -1912,31 +1941,19 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 			return;
 		}
 
-		if (e.getSource().equals(buttonOutputAvg)){
-			DRPersistantData data = drTreeToPersistantData();
-			if (data != null && !data.isEmpty()) {
-				//change tokenScore based on the settings
-				data.calculateCustomTokenScore(intOf(formattedTextFieldTokenCircle, 1),
-						intOf(formattedTextFieldTokenDiamond, 1),
-						intOf(formattedTextFieldTokenPlus, 1),
-						intOf(formattedTextFieldTokenCross, 1),
-						intOf(formattedTextFieldTokenThrall, 1),
-						intOf(formattedTextFieldCannonball, 1),
-						intOf(formattedTextFieldSmallChest, 1),
-						intOf(formattedTextFieldMediumChest, 2),
-						intOf(formattedTextFieldLargeChest, 3));
-				//print dr to output with print settings
-				String dataString = data.toAvg(drTreeRootNode.getChildCount());
-				printStatus(dataString, false);
-
-				//copy
-				if (checkBoxAutoCopy.isSelected()) {
-					StringSelection selection = new StringSelection(dataString);
-					Clipboard clipboard = Toolkit.getDefaultToolkit().getSystemClipboard();
-					clipboard.setContents(selection, selection);
+		if (e.getSource().equals(buttonOutputAvg)) {
+			try {
+				DRPersistantData data = runLog.latestReports();
+				if (data.isEmpty()) {
+					printStatus("No saved duty reports for the last run.", false);
+				} else {
+					for (DRGroupData report : data.groups()) calculateReportScore(report);
+					String dataString = data.toAvg();
+					printStatus(dataString, false);
+					if (checkBoxAutoCopy.isSelected()) clipboardWriter.accept(dataString);
 				}
-			} else {
-				printStatus("Averages Failed", false);
+			} catch (IOException | RuntimeException ex) {
+				printStatus("Averages failed: " + ex.getMessage(), false);
 			}
 			printStatus("", false);
 			return;

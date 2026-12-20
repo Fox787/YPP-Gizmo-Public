@@ -108,6 +108,35 @@ class VoyageCrewTest {
 	}
 
 	@Test
+	void firstCrewCountIgnoresLaterHigherAndLowerCountsInSavedLogs() throws Exception {
+		var run = onlyRun("""
+				[12:02:00] Game over.  Winners: Alice, Bob, Cora.
+				[12:02:00] 2 o' 3 still standin'! To yer stations!
+				[12:05:00] 4 o' 4 still standin'! To yer stations!
+				[12:07:00] 1 o' 2 still standin'! Plunder the lair!
+				""");
+		assertEquals(3, run.crewSize);
+		assertEquals(List.of("Alice", "Bob", "Cora"), run.recordCrew());
+	}
+
+	@Test
+	void liveCrewCountStaysFixedInCopiesAndResetsForTheNextRun() {
+		var clock = new StationClock();
+		clock.message(StationClock.ARRIVAL, 1_000);
+		clock.message("2 o' 3 still standin'! To yer stations!", 2_000);
+		clock.message("4 o' 4 still standin'! To yer stations!", 3_000);
+		clock.message("1 o' 2 still standin'! Plunder the lair!", 4_000);
+		var first = clock.recordEntry(1_000);
+		assertEquals(3, first.crewSize);
+		first.observe("5 o' 5 still standin'! To yer stations!", 5_000);
+		assertEquals(3, first.crewSize);
+		clock.message(StationClock.ARRIVAL, 6_000);
+		clock.message("2 o' 2 still standin'! To yer stations!", 7_000);
+		assertEquals(2, clock.recordEntry(6_000).crewSize);
+		assertEquals(3, clock.recordEntry(1_000).crewSize);
+	}
+
+	@Test
 	void rejectsLootEvidenceFromPiratesOutsideTheCombatRoster() throws Exception {
 		Files.writeString(folder.resolve(VoyageRecords.KNOWN), """
 				[{"voyage":"woodhallow","ocean":"emerald","kind":"chests","crewSize":2,"value":1}]

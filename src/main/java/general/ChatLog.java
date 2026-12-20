@@ -142,8 +142,8 @@ public final class ChatLog {
 			}
 			if ("woodhallow".equals(voyage)) {
 				Matcher standing = StationClock.SURVIVORS.matcher(message);
-				// Keep the full crew count, not the survivors or a smaller count after somebody leaves.
-				if (standing.matches()) crewSize = Math.max(crewSize, Integer.parseInt(standing.group(2)));
+				// The first standing message fixes the full crew count for this run.
+				if (crewSize == 0 && standing.matches()) crewSize = Integer.parseInt(standing.group(2));
 			}
 		}
 	}

@@ -104,6 +104,51 @@ class BaronClockTest {
 		assertEquals(700_000, tracker.lastPeriod().end - tracker.lastPeriod().start);
 	}
 
+	@Test void recordedEarlyHaulCountsBothSidesOfTheChampionsBout() {
+		var clock = new StationClock();
+		var game = new RumbleClock();
+		game.setBaronClock(clock.baron());
+		game.feed("Reporting ready data.HaulObject:412517(Jice):0.", 1797642535778L);
+		clock.message(OPEN, 1797642536000L);
+		game.feed("Popped [replaced=class com.threerings.piracy.puzzle.duty.haul.client.x]", 1797642886745L);
+		game.feed("Reporting ready data.BoxingObject:413762(Grizzled Baron, Jice):0.", 1797642887097L);
+		game.feed("Reporting ready data.HaulObject:413958(Jice):0.", 1797642979462L);
+		game.feed("Popped [replaced=class com.threerings.piracy.puzzle.duty.haul.client.x]", 1797643020838L);
+		game.feed("Reporting ready data.HaulObject:414185(Jice):0.", 1797643021725L);
+		clock.message(END, 1797643197000L);
+		var report = new DRGroupData(); report.setActivity(RecordChecker.DEN);
+		report.put("Treasure Haul", "Jice", "Frenetic", new int[]{0, 25, 21}, 46);
+		var tracker = new ActivityTracker(null, clock);
+		tracker.report(report, 1797643198801L);
+		var row = tracker.lastPeriod().rows.get(0);
+		assertEquals(567_396, row.ms);
+		assertTrue(row.exact);
+		assertEquals(4.86, Math.round(ActivityTracker.rate(row) * 100) / 100.0);
+	}
+
+	@Test void delayedDrumsChatPreservesAlreadyClosedHaulVisits() {
+		var clock = new BaronClock();
+		clock.gameLog("Reporting ready data.HaulObject:1(Jice):0.", 9_778);
+		clock.gameLog("Popped [replaced=class com.threerings.piracy.puzzle.duty.haul.client.x]", 12_000);
+		clock.chat(OPEN, 10_000);
+		clock.gameLog("Reporting ready data.HaulObject:2(Jice):0.", 15_000);
+		clock.chat(END, 20_000);
+		assertEquals(7_000, clock.timing("Jice", 20_000).ms());
+	}
+
+	@Test void preBaronHaulStoppedByAnotherPuzzleOrArrivalDoesNotCarryIntoTheHaul() {
+		for (boolean arrival : new boolean[]{false, true}) {
+			var clock = new BaronClock();
+			clock.gameLog("Reporting ready data.HaulObject:1(Jice):0.", 1_000);
+			if (arrival) clock.chat(StationClock.ARRIVAL, 5_000);
+			else clock.gameLog("Reporting ready data.ForageObject:2(Jice):0.", 5_000);
+			clock.chat(OPEN, 10_000);
+			clock.gameLog("Reporting ready data.HaulObject:3(Jice):0.", 15_000);
+			clock.chat(END, 20_000);
+			assertEquals(5_000, clock.timing("Jice", 20_000).ms());
+		}
+	}
+
 	@Test void leavesOtherHaulUnknownWhenTheFirstChampionWasNotObserved() {
 		var clock = new BaronClock();
 		clock.chat(OPEN, 10_000);
@@ -136,9 +181,9 @@ class BaronClockTest {
 		report.put("Treasure Haul", "Other", "Frenetic", new int[]{3, 2, 2}, 7);
 		tracker.report(report, 232_000);
 		var row = tracker.lastPeriod().rows.get(0);
-		assertEquals(70_000, row.ms);
-		assertEquals(6.0, ActivityTracker.rate(row), 1e-9);
-		assertEquals(40_000, clock.baron().visits().stream().filter(v -> v.activity() == BaronClock.Activity.RUMBLING)
+		assertEquals(139_750, row.ms); // Final waiting rolls into hauling; the earlier switch window does not.
+		assertEquals(7 * 60_000.0 / 139_750, ActivityTracker.rate(row), 1e-9);
+		assertEquals(39_750, clock.baron().visits().stream().filter(v -> v.activity() == BaronClock.Activity.RUMBLING)
 				.mapToLong(v -> v.end() - v.start()).sum());
 		assertTrue(ActivityTracker.describeTimes(tracker.lastPeriod()).contains("scene activity"));
 		String saved = RunLog.toJson(tracker.lastPeriod(), "Jice", "Ice", java.nio.file.Path.of("run.jsonl"), "woodhallow");
@@ -165,7 +210,7 @@ class BaronClockTest {
 		var report = new DRGroupData(); report.setActivity(RecordChecker.DEN);
 		String[] pirates = {"Xioch", "Embargo", "Imalioncub", "Pandayay", "Historian"};
 		int[] scores = {29, 23, 20, 18, 18};
-		long[] hauling = {403608, 345282, 308333, 309325, 303291};
+		long[] hauling = {403608, 345282, 308333, 309325, 303791};
 		for (int i = 0; i < pirates.length; i++)
 			report.put("Treasure Haul", pirates[i], "Frenetic", new int[]{0, 0, scores[i]}, scores[i]);
 		var tracker = new ActivityTracker(null, clock);
@@ -187,11 +232,68 @@ class BaronClockTest {
 		for (boolean gap : new boolean[]{false, true}) {
 			var clock = new BaronClock(); clock.chat(OPEN, 10_000);
 			for (long now = gap ? 10_000 : 20_000; now <= 30_000; now += 250) {
-				if (gap && now > 15_000 && now < 20_000) continue;
+				if (gap && now > 15_000 && now < 21_000) continue;
 				clock.observeScene("Other", 51, now);
 			}
 			clock.chat(END, 30_000);
 			assertEquals(0, clock.timing("Other", 30_000).ms());
+		}
+	}
+
+	@Test void recordedThreeSecondPollingPauseKeepsEveryHaulersRate() throws Exception {
+		var clock = new StationClock();
+		clock.baron().gameLog("Reporting ready data.HaulObject:682952(Jice):0.", 1797719342579L);
+		clock.message(OPEN, 1797719343000L);
+		try (var input = getClass().getResourceAsStream("/baron-activity-20261219-222903.csv")) {
+			assertNotNull(input);
+			for (String line : new String(input.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).lines().skip(1).toList()) {
+				String[] fields = line.split(",");
+				int code = Integer.parseInt(fields[1]);
+				long start = Long.parseLong(fields[2]), end = Long.parseLong(fields[3]);
+				for (long now = start; now < end; now += 250) clock.baron().observeScene(fields[0], code, now);
+				clock.baron().observeScene(fields[0], code, end);
+			}
+		}
+		clock.baron().gameLog("Popped [replaced=class com.threerings.piracy.puzzle.duty.haul.client.x]", 1797719596967L);
+		clock.baron().gameLog("Reporting ready data.HaulObject:684195(Jice):0.", 1797719598137L);
+		clock.baron().gameLog("Popped [replaced=class com.threerings.piracy.puzzle.duty.haul.client.x]", 1797719697042L);
+		clock.baron().gameLog("Reporting ready data.HaulObject:684971(Jice):0.", 1797719790019L);
+		clock.baron().gameLog("Popped [replaced=class com.threerings.piracy.puzzle.duty.haul.client.x]", 1797719866502L);
+		clock.baron().gameLog("Reporting ready data.HaulObject:685162(Jice):0.", 1797719867522L);
+		clock.message(END, 1797720019000L);
+		var report = new DRGroupData(); report.setActivity(RecordChecker.DEN);
+		String[] pirates = {"Imwashed", "Razorruby", "Umami", "Jice", "Rudis", "Tinathalard"};
+		int[] scores = {43, 43, 41, 36, 34, 30};
+		long[] hauling = {582138, 579460, 579894, 580833, 580387, 576371};
+		double[] rates = {4.43, 4.45, 4.24, 3.72, 3.51, 3.12};
+		for (int i = 0; i < pirates.length; i++)
+			report.put("Treasure Haul", pirates[i], "Frenetic", new int[]{0, 0, scores[i]}, scores[i]);
+		var tracker = new ActivityTracker(null, clock);
+		tracker.report(report, 1797720020000L);
+		for (int i = 0; i < pirates.length; i++) {
+			var row = tracker.lastPeriod().rows.get(i);
+			assertTrue(row.hasRate(), pirates[i]);
+			assertEquals(hauling[i], row.ms, pirates[i]);
+			assertEquals(rates[i], Math.round(ActivityTracker.rate(row) * 100) / 100.0, pirates[i]);
+			assertEquals("Jice".equals(pirates[i]), row.exact, pirates[i]);
+		}
+		// Preserve the observed gap in the saved evidence, even when estimating across it.
+		assertTrue(clock.baron().visits().stream().anyMatch(visit -> visit.end() == 1797719525618L));
+		assertTrue(clock.baron().visits().stream().anyMatch(visit -> visit.start() == 1797719528631L));
+	}
+
+	@Test void briefPollingPausesRequireMatchingActivitiesAndStopAtFiveSeconds() {
+		for (long pause : new long[]{3_000, 5_000, 5_250}) {
+			for (boolean changed : new boolean[]{false, true}) {
+				var clock = new BaronClock(); clock.chat(OPEN, 10_000);
+				for (long now = 10_000; now <= 30_000; now += 250) {
+					if (now > 15_000 && now < 15_000 + pause) continue;
+					clock.observeScene("Other", changed && now >= 15_000 + pause ? 42 : 51, now);
+				}
+				clock.chat(END, 30_000);
+				assertEquals(!changed && pause <= 5_000 ? 20_000 : 0, clock.timing("Other", 30_000).ms(),
+						"pause=" + pause + ", changed=" + changed);
+			}
 		}
 	}
 
@@ -212,7 +314,7 @@ class BaronClockTest {
 		var report = new DRGroupData(); report.setActivity(RecordChecker.DEN);
 		String[] pirates = {"Jice", "Xioch", "Shoyoo", "Tzz", "Imwashed", "Gummybears", "Lacroi", "Monsterhunts", "Mikethyson"};
 		int[] scores = {23, 22, 20, 19, 19, 18, 16, 12, 11};
-		long[] hauling = {295581, 290624, 293385, 288364, 295581, 223150, 288867, 192323, 196603};
+		long[] hauling = {295581, 290624, 293385, 288364, 295581, 223150, 288867, 192323, 196854};
 		for (int i = 0; i < pirates.length; i++)
 			report.put("Treasure Haul", pirates[i], "Frenetic", new int[]{0, 0, scores[i]}, scores[i]);
 		var tracker = new ActivityTracker(null, clock);
@@ -242,7 +344,7 @@ class BaronClockTest {
 		var report = new DRGroupData(); report.setActivity(RecordChecker.DEN);
 		String[] pirates = {"Jice", "Xioch", "Chifrogon", "Bnavfreak", "Masterkaji", "Pizales", "Copperkettle", "Discflicker-East"};
 		int[] scores = {17, 16, 12, 6, 5, 4, 3, 2};
-		long[] hauling = {207969, 207969, 202702, 203204, 162334, 187914, 108676, 115579};
+		long[] hauling = {207969, 207969, 202702, 203456, 162334, 188415, 108676, 115830};
 		for (int i = 0; i < pirates.length; i++)
 			report.put("Treasure Haul", pirates[i], "Steady", new int[]{0, 0, scores[i]}, scores[i]);
 		var tracker = new ActivityTracker(null, clock);
@@ -254,10 +356,10 @@ class BaronClockTest {
 		}
 		var rates = ActivityTracker.rates(tracker.lastPeriod()).get("Treasure Haul");
 		assertEquals(1.85, Math.round(rates.get("Masterkaji") * 100) / 100.0);
-		assertEquals(1.28, Math.round(rates.get("Pizales") * 100) / 100.0);
+		assertEquals(1.27, Math.round(rates.get("Pizales") * 100) / 100.0);
 	}
 
-	@Test void leavingTheSceneStopsHaulingAndRemovesThePirateFromTheLiveList() {
+	@Test void leavingTheSceneHidesThePirateButReturningToHaulingKeepsTheTimerRolling() {
 		var clock = new BaronClock(); clock.chat(OPEN, 10_000);
 		for (long now = 10_000; now <= 40_000; now += 250) {
 			if (now < 20_000 || now >= 30_000) clock.observeScene("Other", 51, now);
@@ -265,7 +367,7 @@ class BaronClockTest {
 			if (now == 25_000) assertTrue(clock.activities(now).isEmpty());
 		}
 		clock.chat(END, 40_000);
-		assertEquals(20_000, clock.timing("Other", 40_000).ms());
+		assertEquals(30_000, clock.timing("Other", 40_000).ms());
 		assertTrue(clock.visits().stream().anyMatch(visit -> visit.code() == null));
 	}
 
@@ -282,16 +384,77 @@ class BaronClockTest {
 		assertEquals(3, visits.size());
 		assertEquals(137, visits.get(0).code());
 		assertEquals(138, visits.get(1).code());
-		assertEquals(2_000, visits.get(0).end() - visits.get(0).start());
-		assertEquals(2_000, visits.get(1).end() - visits.get(1).start());
+		assertEquals(1_750, visits.get(0).end() - visits.get(0).start());
+		assertEquals(1_750, visits.get(1).end() - visits.get(1).start());
 		clock.message(END, 20_000);
 		var report = new DRGroupData(); report.setActivity(RecordChecker.DEN);
 		report.put("Treasure Haul", "Other", "Swift", new int[]{1, 2, 3}, 6);
 		var tracker = new ActivityTracker(null, clock); tracker.report(report, 21_000);
-		assertEquals(0, tracker.lastPeriod().rows.get(0).ms, "unknown intervals must not create a partial TH denominator");
+		assertEquals(6_000, tracker.lastPeriod().rows.get(0).ms, "only observed hauling counts towards TH minutes");
+		assertEquals(60.0, ActivityTracker.rate(tracker.lastPeriod().rows.get(0)), 1e-9);
 		String saved = RunLog.toJson(tracker.lastPeriod(), "Jice", "Ice", java.nio.file.Path.of("run.jsonl"), "woodhallow");
 		assertTrue(saved.contains("\"activity\":\"unknown\",\"activity_code\":137"));
 		assertTrue(saved.contains("\"activity\":\"unknown\",\"activity_code\":138"));
+	}
+
+	@Test void recordedInvaderdimPauseUsesObservedHaulingAndPreservesUnknownActivity() throws Exception {
+		var clock = new StationClock(); clock.message(OPEN, 1797734528000L);
+		try (var input = getClass().getResourceAsStream("/baron-activity-20261220-invaderdim.csv")) {
+			assertNotNull(input);
+			for (String line : new String(input.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).lines().skip(1).toList()) {
+				String[] fields = line.split(",");
+				int code = Integer.parseInt(fields[1]);
+				long start = Long.parseLong(fields[2]), end = Long.parseLong(fields[3]);
+				for (long now = start; now < end; now += 250) clock.baron().observeScene(fields[0], code, now);
+				clock.baron().observeScene(fields[0], code, end);
+			}
+		}
+		clock.message(END, 1797734974000L);
+		var report = new DRGroupData(); report.setActivity(RecordChecker.DEN);
+		report.put("Treasure Haul", "Invaderdim", "Lethargic", new int[]{0, 5, 2}, 7);
+		var tracker = new ActivityTracker(null, clock); tracker.report(report, 1797734975436L);
+		var row = tracker.lastPeriod().rows.get(0);
+		assertEquals(418_501, row.ms); // Three brief waits return to hauling; the unknown interval stays excluded.
+		assertEquals(1.0, Math.round(ActivityTracker.rate(row) * 100) / 100.0);
+		assertFalse(row.exact);
+		String saved = RunLog.toJson(tracker.lastPeriod(), "Jice", "Emerald", java.nio.file.Path.of("run.jsonl"), "woodhallow");
+		assertTrue(saved.contains("\"activity\":\"unknown\",\"activity_code\":3,\"started\":1797734924337,\"ended\":1797734926842"));
+		assertTrue(saved.contains("\"seconds\":418.501"));
+		assertTrue(saved.contains("\"score_per_minute\":1.0"));
+	}
+
+	@Test void switchWindowsAreExcludedUnlessTheSameStationReturnsOrNoOtherStationFollows() {
+		int[][] cases = {
+			{42, 42, 9_750}, {56, 56, 9_750}, // Direct switches: exclude the last 250 ms.
+			{-1, 42, 9_750}, {-1, 56, 9_750}, // Waiting before a different station: exclude the whole window.
+			{-1, 51, 30_000}, {-1, -1, 30_000}, // Return to hauling, or wait until the end.
+			{51, 51, 30_000}, {3, 51, 19_750} // Continuous hauling; unmapped activities still do not count.
+		};
+		for (int[] test : cases) {
+			var clock = new BaronClock(); clock.chat(OPEN, 10_000);
+			for (long now = 10_000; now <= 40_000; now += 250)
+				clock.observeScene("Other", now < 20_000 ? 51 : now < 30_000 ? test[0] : test[1], now);
+			clock.chat(END, 40_000);
+			assertEquals(test[2], clock.timing("Other", 40_000).ms(), java.util.Arrays.toString(test));
+			if (test[0] != 51) assertEquals(19_750, clock.visits().get(0).end());
+		}
+	}
+
+	@Test void unknownActivityWithoutObservedHaulingLeavesTheRateUnknown() {
+		var clock = new BaronClock(); clock.chat(OPEN, 10_000);
+		for (long now = 10_000; now <= 20_000; now += 250) clock.observeScene("Other", 3, now);
+		clock.chat(END, 20_000);
+		assertEquals(0, clock.timing("Other", 20_000).ms());
+	}
+
+	@Test void aStationObservedAtOrAfterTheEndDoesNotRemoveTrailingWaiting() {
+		for (long switchAt : new long[]{40_000, 40_250}) {
+			var clock = new BaronClock(); clock.chat(OPEN, 10_000);
+			for (long now = 10_000; now <= switchAt; now += 250)
+				clock.observeScene("Other", now < 20_000 ? 51 : now < switchAt ? -1 : 42, now);
+			clock.chat(END, 40_000);
+			assertEquals(30_000, clock.timing("Other", switchAt).ms());
+		}
 	}
 
 	@Test void zeroAndOtherUnmappedCodesAreNotCalledWaiting() {

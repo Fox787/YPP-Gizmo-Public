@@ -12,6 +12,7 @@ import java.util.stream.Collectors;
  * when the global Ctrl+P hotkey asks for the next piece.
  */
 final class ReportClipboard {
+	enum CopyResult { COPIED, BUSY, WAITING }
 	static final int CHAT_LIMIT = 240;
 	static final String VESSEL_COMMAND = "/ve ";
 	static final int WAIT_SECONDS = 5;
@@ -52,22 +53,22 @@ final class ReportClipboard {
 		return true;
 	}
 
-	void update(List<ChatLog.Line> sent, LocalDateTime now, Consumer<String> copy) {
-		if (pending.isEmpty()) return;
+	CopyResult update(List<ChatLog.Line> sent, LocalDateTime now, Consumer<String> copy) {
+		if (pending.isEmpty()) return CopyResult.WAITING;
 		if (waitingFor != null) {
 			boolean confirmed = sent.stream().anyMatch(line ->
 					!line.time.isBefore(copiedAt) && line.time.isBefore(expiresAt)
 					&& normalize(line.text).equals(waitingFor));
-			if (!confirmed) { expire(now); return; }
+			if (!confirmed) { expire(now); return CopyResult.WAITING; }
 			waitingFor = null;
 			expiresAt = null;
 		}
-		if (expire(now)) return;
+		if (expire(now)) return CopyResult.WAITING;
 		String next = pending.getFirst();
 		try {
 			copy.accept(next);
 		} catch (IllegalStateException ignored) {
-			return; // The clipboard can be busy. Retry on the next tick.
+			return CopyResult.BUSY; // Retry on the next tick without losing this piece.
 		}
 		pending.removeFirst();
 		expiresAt = null;
@@ -77,6 +78,7 @@ final class ReportClipboard {
 			copiedAt = now.truncatedTo(ChronoUnit.SECONDS);
 			expiresAt = now.plusSeconds(WAIT_SECONDS);
 		}
+		return CopyResult.COPIED;
 	}
 
 	private static String normalize(String message) {

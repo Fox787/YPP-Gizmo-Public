@@ -45,12 +45,72 @@ public final class RunLog {
 	private static final Pattern REPORT_VOYAGE = Pattern.compile("\"voyage\":\"([^\"]+)\"");
 	private static final Pattern LOOT_ROW = Pattern.compile(
 			"\\{\"station\":\"(Foraging|Treasure Haul)\",\"pirate\":\"([^\"]+)\",[^{}]*?\"tokens\":\\[(\\d+),(\\d+),(\\d+)\\]");
+	// Field order matches toJson; timing details after seconds are optional.
+	private static final Pattern SCORE_ROW = Pattern.compile(
+			"\\{\"station\":\"([^\"]+)\",\"pirate\":\"([^\"]+)\",\"rating\":(?:\"([^\"]*)\"|null),"
+			+ "\"score\":(-?\\d+),\"tokens\":\\[([^\\]]*)\\],\"seconds\":(null|[\\d.]+)");
 
 	static final int KEEP_RUNS = 10;
 
 	private final Preferences prefs;
 
 	public RunLog(Preferences prefs) { this.prefs = prefs; }
+
+	/** Saved reports from the latest run, independent of the editable DR tree and export queue. */
+	DRPersistantData latestReports() throws IOException {
+		GameLog.Info game = GameLog.read();
+		Path file = game != null && game.pirate != null && game.ocean != null
+				? latestRun(game.pirate, game.ocean) : current();
+		return readReports(file);
+	}
+
+	Path latestRun(String pirate, String ocean) throws IOException {
+		Path directory = GameLog.dataFolder().resolve(ocean.toLowerCase(Locale.ROOT)).resolve("runs");
+		if (!Files.isDirectory(directory)) return null;
+		Pattern name = Pattern.compile("run_(\\d{8}-\\d{6})(?:-(\\d+))?_" + Pattern.quote(pirate) + "\\.jsonl",
+				Pattern.CASE_INSENSITIVE);
+		Path latest = null;
+		String stamp = "";
+		int copy = 0;
+		try (var files = Files.newDirectoryStream(directory, "run_*.jsonl")) {
+			for (Path file : files) {
+				Matcher match = name.matcher(file.getFileName().toString());
+				if (!match.matches() || !Files.isRegularFile(file)) continue;
+				int suffix = match.group(2) == null ? 1 : Integer.parseInt(match.group(2));
+				if (match.group(1).compareTo(stamp) > 0 || (match.group(1).equals(stamp) && suffix > copy)) {
+					latest = file;
+					stamp = match.group(1);
+					copy = suffix;
+				}
+			}
+		}
+		return latest;
+	}
+
+	static DRPersistantData readReports(Path file) throws IOException {
+		DRPersistantData result = new DRPersistantData();
+		if (file == null || !Files.exists(file)) return result;
+		try (var reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+			String line;
+			while ((line = reader.readLine()) != null) {
+				// A client may still be appending the last line. Never use a partial report.
+				if (!line.endsWith("}")) continue;
+				int rows = line.indexOf("\"rows\":[");
+				if (rows < 0) continue;
+				DRGroupData report = new DRGroupData();
+				Matcher row = SCORE_ROW.matcher(line.substring(rows));
+				while (row.find()) {
+					double seconds = "null".equals(row.group(6)) ? 0 : Double.parseDouble(row.group(6));
+					if (seconds > 0 && seconds * 1000 < ActivityTracker.MIN_SCORE_MS) continue;
+					int[] tokens = row.group(5).isEmpty() ? null
+							: Arrays.stream(row.group(5).split(",")).map(String::trim).mapToInt(Integer::parseInt).toArray();
+					report.put(row.group(1), row.group(2), row.group(3), tokens, Integer.parseInt(row.group(4)));
+				}
+				if (!report.isEmpty()) result.add(report);
+			}
+		}
+		return result;
+	}
 
 	/** Next report goes into a new run file (called on arriving at Woodhallow). */
 	public void startNewRun() {
@@ -405,6 +465,18 @@ public final class RunLog {
 		j.field("ended", p.end);
 		j.field("ended_at", LocalDateTime.ofInstant(Instant.ofEpochMilli(p.end), ZoneId.systemDefault()).toString());
 		j.field("period_from_chat_log", p.timedToTimer);
+		if (!p.stationActivity.isEmpty()) {
+			j.key("station_activity").openArray();
+			for (var event : p.stationActivity)
+				j.open().field("pirate", event.pirate()).field("activity_code", event.code()).field("observed", event.at()).close();
+			j.closeArray();
+		}
+		if (!p.sceneReads.isEmpty()) {
+			j.key("scene_reads").openArray();
+			for (var read : p.sceneReads)
+				j.open().field("observed", read.at()).field("readable", read.readable()).field("detail", read.detail()).close();
+			j.closeArray();
+		}
 		if (!p.baronBouts.isEmpty()) {
 			j.key("baron_bouts").openArray();
 			for (var bout : p.baronBouts) {
@@ -433,6 +505,7 @@ public final class RunLog {
 			if (r.tokens != null) for (int t : r.tokens) j.value(t);
 			j.closeArray();
 			j.field("seconds", r.ms > 0 ? r.ms / 1000.0 : null);
+			if (!r.timingIssue.isEmpty()) j.field("timing_issue", r.timingIssue);
 			if (r.sceneHaul) j.field("time_source", "scene_activity");
 			j.field("score_per_minute", r.hasRate() ? Math.round(ActivityTracker.rate(r) * 100) / 100.0 : null);
 			j.close();
