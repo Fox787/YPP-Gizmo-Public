@@ -48,6 +48,7 @@ public final class ChatLog {
 	public static final class Segment {
 		public Path file;
 		public LocalDateTime openedAt;
+		public LocalDateTime startedAt;
 		public final List<Line> lines = new ArrayList<>();
 		public final Map<String, Integer> takenAboard = new LinkedHashMap<>();
 		public final Map<String, Integer> abandoned = new LinkedHashMap<>();
@@ -417,6 +418,11 @@ public final class ChatLog {
 
 	/** Reads the most recent booty division across a main chat log and its tab logs. */
 	public static Segment latestBooty(List<Path> files) throws IOException {
+		return latestBooty(files, null);
+	}
+
+	/** Cargo before boarding this vessel belongs to a different observed voyage. */
+	static Segment latestBooty(List<Path> files, LocalDateTime boardedAt) throws IOException {
 		Map<Path, List<Line>> batches = new LinkedHashMap<>();
 		IOException failure = null;
 		for (Path file : files) {
@@ -451,6 +457,11 @@ public final class ChatLog {
 			}
 		}
 		int end = closingEnd(lines, anchor);
+		if (boardedAt != null && !boardedAt.isAfter(openedAt)) {
+			boardedAt = boardedAt.withNano(0); // Chat records whole seconds, unlike the game log.
+			while (start < anchor && lines.get(start).time.isBefore(boardedAt)) start++;
+		}
+		s.startedAt = lines.get(start).time;
 
 		Run run = null;
 		LocalDateTime lastLossAt = null;

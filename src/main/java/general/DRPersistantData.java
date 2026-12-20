@@ -12,6 +12,14 @@ public class DRPersistantData implements Serializable {
     private static final long serialVersionUID = -2006495106075743874L;
 
     private List<DRGroupData> data = new ArrayList<DRGroupData>();
+	/** Run-file timing only; never changes the serialized DR tree. */
+	private transient Map<DRGroupData, ActivityTracker.Period> timings = new IdentityHashMap<>();
+
+	void add(DRGroupData report, ActivityTracker.Period timing) {
+		add(report);
+		if (timings == null) timings = new IdentityHashMap<>();
+		timings.put(report, timing);
+	}
 
     public DRPersistantData() {
     }
@@ -142,28 +150,51 @@ public class DRPersistantData implements Serializable {
         StringBuilder result = new StringBuilder("Last run averages:");
         String[] stations = {"Foraging", "Treasure Haul", "Carpentry", "Navigating"};
         for (String station : stations) {
-            Map<String, IntSummaryStatistics> pirates = new LinkedHashMap<>();
+            Map<String, Average> pirates = new LinkedHashMap<>();
+            boolean perMinute = data.stream().anyMatch(report -> RecordChecker.DEN.equals(report.getActivity()));
             int reports = 0;
             for (DRGroupData report : data) {
                 Map<String, DRIndividualData> rows = report.data.get(station);
                 if (rows == null || rows.isEmpty()) continue;
                 reports++;
                 rows.forEach((name, row) -> {
-                    if (!name.contains(" "))
-                        pirates.computeIfAbsent(name, unused -> new IntSummaryStatistics()).accept(row.getTokenScore());
+                    if (name.contains(" ")) return;
+                    Average average = pirates.computeIfAbsent(name, unused -> new Average());
+                    if (!perMinute) {
+                        average.score += row.getTokenScore();
+                        average.denominator++;
+                        return;
+                    }
+                    ActivityTracker.Period timing = timings == null ? null : timings.get(report);
+                    if (timing == null) return;
+                    timing.rows.stream().filter(t -> station.equals(t.station) && name.equals(t.pirate) && t.hasRate())
+                            .findFirst().ifPresent(t -> {
+                                // Dnav uses the same board estimate and wolf/order floors as scans.
+                                average.score += t.woodhallowNav ? ActivityTracker.navPoints(t) / DnavForecast.POINTS_PER_SCORE
+                                        : row.getTokenScore();
+                                average.denominator += t.ms / 60_000.0;
+                            });
                 });
             }
             if (pirates.isEmpty()) continue;
             result.append(newline).append(newline)
                     .append(station.equals("Navigating") ? "Dnav" : station)
+                    .append(perMinute ? " score/min" : "")
                     .append(" (").append(reports).append(reports == 1 ? " DR):" : " DRs):");
             pirates.entrySet().stream()
-                    .sorted(Comparator.<Map.Entry<String, IntSummaryStatistics>>comparingDouble(
-                            entry -> entry.getValue().getAverage()).reversed().thenComparing(Map.Entry::getKey))
+                    .sorted(Comparator.<Map.Entry<String, Average>>comparingDouble(
+                            entry -> entry.getValue().value()).reversed().thenComparing(Map.Entry::getKey))
                     .forEach(entry -> result.append(newline).append(entry.getKey()).append(' ')
-                            .append(String.format(Locale.ROOT, "%.2f", entry.getValue().getAverage())));
+                            .append(entry.getValue().denominator == 0 ? "-" : String.format(Locale.ROOT, "%.2f", entry.getValue().value())));
         }
+        if (data.stream().anyMatch(report -> RecordChecker.DEN.equals(report.getActivity())))
+            result.append(newline).append(newline).append("Score/min uses timed reports only; - means no known time.");
         return result.toString();
+    }
+
+    private static final class Average {
+        double score, denominator;
+        double value() { return denominator == 0 ? Double.NEGATIVE_INFINITY : score / denominator; }
     }
 
     public String toAny(int arrayPositionOfChest, int childCount) {

@@ -176,10 +176,8 @@ public final class ActivityTracker {
 				if (now - lastAtWoodhallow > ARRIVAL_GAP_MS && onArrival != null)
 					onArrival.accept(lastAtWoodhallow == 0);
 				lastAtWoodhallow = now;
-				if (forestRound(now) == null && (clock == null || !clock.baron().active()) && fields.fraying() != null && fields.fraying().getBoolean(scene)) {
-					for (PirateState state : scenePirates.values()) state.showing = 0;
-					return;
-				}
+				// Keep polling through frays: the first Baron haul can start before
+				// its drums-open message arrives on the independent chat-log thread.
 			}
 			// Only Woodhallow's occupants are read (other pirates' station switches, for their score per minute).
 			if (!den || now < sceneTrackingSince) {

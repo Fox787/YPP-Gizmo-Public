@@ -257,6 +257,11 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 					SwingUtilities.invokeLater(() -> activityTracker.setSelf(game.pirate));
 				}
 				stationClock.poll(chatLogs.logs(folder, game.pirate, game.ocean, now), game.pirate);
+				try {
+					runLog.recordBaronBouts(stationClock.baron(), game);
+				} catch (IOException ex) {
+					SwingUtilities.invokeLater(() -> printStatus("Baron bout log failed: " + ex.getMessage(), false));
+				}
 			} catch (RuntimeException ignored) {
 				// Retry on the file thread after chat settings or log files change.
 			}
@@ -1558,7 +1563,7 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 			panelOutputButtonGeneral.add(horizontalOutput2);
 
 			buttonOutputAvg = new JButton("Averages");
-			HoverText.set(buttonOutputAvg, "Rank pirates separately for Foraging, Treasure Haul, Carpentry and Dnav in the latest saved run, regardless of DR history.");
+			HoverText.set(buttonOutputAvg, "Rank pirates by station in the latest saved run. Woodhallow uses total timed score per station minute; other voyages use score per report.");
 			buttonOutputAvg.addActionListener(this);
 			buttonOutputAvg.setPreferredSize(new Dimension(80, 17));
 			buttonOutputAvg.setMinimumSize(new Dimension(80, 17));
@@ -2299,11 +2304,11 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 					+ (c.myCut == null ? "" : ", your cut " + c.myCut + " PoE"), false);
 		}
 
-		booty.runFiles.addAll(runLog.pending(booty.pirate(), booty.ocean()));
 		java.util.List<ActivityTracker.Period> exportedPeriods = activityTracker.periods();
 
 		Path textFolder = textFieldBootyTextFolder.getText().trim().isEmpty() ? null : Paths.get(textFieldBootyTextFolder.getText().trim());
 		try {
+			booty.runFiles.addAll(RunLog.forDivision(runLog.pending(booty.pirate(), booty.ocean()), booty.chat));
 			BootyExporter.Result r = BootyExporter.export(booty, textFolder,
 					gap -> checkBoxPromptMissingRun.isSelected() ? promptForChestTotals(gap) : null);
 			if (checkBoxBrokenRecordAlert.isSelected()) checkBootyRecords(booty);

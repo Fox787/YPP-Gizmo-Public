@@ -15,6 +15,47 @@ class RunAveragesTest {
     @TempDir Path folder;
 
     @Test
+    void woodhallowUsesTotalScoreOverTotalMinutesAndExcludesUnknownTimes() throws Exception {
+        Path file = folder.resolve("woodhallow.jsonl");
+        StringBuilder json = new StringBuilder();
+        for (int i = 0; i < 3; i++) {
+            DRGroupData report = new DRGroupData();
+            report.put("Foraging", "Alice", "Swift", null, i == 0 ? 10 : i == 1 ? 60 : 999);
+            report.put("Foraging", "Bob", "Swift", null, 16);
+            report.put("Foraging", "Unknown", "Swift", null, 900);
+            report.put("Foraging", "Swabbie One", "Swift", null, 999);
+            ActivityTracker.Period period = RunLog.untimedPeriod(report, 1000);
+            period.rows.forEach(row -> row.ms = row.pirate.equals("Alice") ? 0 : 120_000);
+            period.rows.get(0).ms = i == 0 ? 60_000 : i == 1 ? 180_000 : 0;
+            period.rows.stream().filter(row -> row.pirate.equals("Unknown")).forEach(row -> row.ms = 0);
+            json.append(RunLog.toJson(period, "Observer", "Emerald", file, "woodhallow")).append('\n');
+        }
+        Files.writeString(file, json);
+        String averages = RunLog.readReports(file).toAvg();
+        assertTrue(averages.contains("Foraging score/min (3 DRs):" + System.lineSeparator()
+                + "Alice 17.50" + System.lineSeparator() + "Bob 8.00" + System.lineSeparator() + "Unknown -"), averages);
+        assertFalse(averages.contains("Swabbie"));
+    }
+
+    @Test
+    void woodhallowDnavUsesTheSameEstimatedPointsAndFloorsAsScans() throws Exception {
+        DRGroupData report = new DRGroupData();
+        report.put("Navigating", "Navigator", "Excellent", new int[]{0, 0, 2}, 6);
+        ActivityTracker.Period period = RunLog.untimedPeriod(report, 1000);
+        var row = period.rows.get(0);
+        row.ms = 120_000;
+        row.woodhallowNav = true;
+        row.navFloor = 2000;
+        Path file = folder.resolve("nav.jsonl");
+        String json = RunLog.toJson(period, "Observer", "Emerald", file, "woodhallow");
+        Files.writeString(file, json);
+        assertTrue(RunLog.readReports(file).toAvg().contains("Navigator 8.00"));
+        // Older runs saved only the rounded scan rate; its floor is still respected.
+        Files.writeString(file, json.replace(",\"navigation_points\":2000.0", ""));
+        assertTrue(RunLog.readReports(file).toAvg().contains("Navigator 8.00"));
+    }
+
+    @Test
     void ranksEachStationIndependentlyAndOnlyAveragesReportsThePirateAppearedIn() {
         DRPersistantData run = new DRPersistantData();
         DRGroupData first = new DRGroupData();

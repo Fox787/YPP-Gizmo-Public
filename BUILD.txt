@@ -204,6 +204,21 @@ Unknown activity intervals are excluded from scene-based TH minutes; observed ha
 During Baron hauling, auto scan checks for the TH duty report every 100 ms and keeps its latest
 displayed rows. The final report is processed as soon as the Baron sends the crew away, even if
 the report was dismissed in the meantime. TH has no lair-style three-second fallback delay.
+Scene observations are buffered before the drums-open chat reaches the log, preserving the
+opening despite independent chat polling. The opening coverage check allows one 250 ms poll
+beyond its two-second tolerance; longer gaps still leave rates unknown.
+The Averages button uses total timed score divided by total station minutes at Woodhallow,
+including the same Dnav point estimates/floors as scans. Untimed reports do not contribute
+to the numerator or minutes; a pirate with no timed reports shows "-". Other voyages keep
+their per-report averages.
+Completed Baron stages are saved independently of scans to <ocean>/baron_bouts_<pirate>.jsonl
+and included in the TH report's baron_bouts. Each stage records its champion, timestamps,
+seconds, crew size, difficulty, outcome (won/lost/unknown), and start source. An estimated
+opening remains marked; missing crew evidence leaves difficulty null. Starting difficulty
+is max(1, 7 - crew size), then increases by one each stage. Reopening Gizmo does not append
+the same completed stage twice.
+Booty cargo and pending run links are bounded by this client's vessel boarding time as well
+as the previous division, so earlier ships' cargo cannot hide missing chests in the prompt.
 
 Options > Timers & sounds has separate den, vampire lair and CI warning switches. Warnings
 use 30 seconds before the forage/haul deadline, including the vampire scene's live haul timer.

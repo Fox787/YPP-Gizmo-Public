@@ -70,7 +70,7 @@ public final class BootyExporter {
 			return;
 		}
 		try {
-			b.chat = ChatLog.latestBooty(logs);
+			b.chat = ChatLog.latestBooty(logs, b.game == null ? null : b.game.vesselBoardedAt);
 			notes.append("chat log: ").append(b.chat.file.getFileName());
 			if (logs.size() > 1) notes.append(" and ").append(logs.size() - 1).append(" tab logs");
 			notes.append(", ").append(b.chat.lines.size()).append(" booty lines")
