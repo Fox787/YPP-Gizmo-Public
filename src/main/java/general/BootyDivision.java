@@ -53,6 +53,17 @@ public class BootyDivision {
 	/** Run files (RunLog) written since the last booty export: this voyage's duty reports and timings. */
 	public final List<java.nio.file.Path> runFiles = new ArrayList<>();
 	Path textFile;
+	/** User-supplied missing chests, largest to smallest. Observed chat cargo stays unchanged. */
+	int[] additionalChests;
+
+	int[] totalChestTiers() {
+		int[] total = additionalChests == null ? new int[3] : additionalChests.clone();
+		if (chat != null) chat.takenAboard.forEach((name, count) -> {
+			int tier = ChatLog.chestTier(name);
+			if (tier >= 0) total[tier] += count;
+		});
+		return total;
+	}
 
 	public boolean isEmpty() { return pirates.isEmpty(); }
 
@@ -82,6 +93,14 @@ public class BootyDivision {
 				if (l.text.startsWith("Ye have taken aboard") || l.text.startsWith("Ye abandoned ") || l.text.contains(" reclaimed "))
 					sb.append(l.text).append(nl);
 			}
+		}
+		if (additionalChests != null) {
+			int[] total = totalChestTiers();
+			sb.append(nl).append("== Additional chests (entered manually) ==").append(nl);
+			sb.append("Small: ").append(additionalChests[2]).append(", medium: ").append(additionalChests[1])
+					.append(", large: ").append(additionalChests[0]).append(nl);
+			sb.append("Division total (small-medium-large): ").append(total[2]).append('-')
+					.append(total[1]).append('-').append(total[0]).append(nl).append(nl);
 		}
 		for (PirateLoot p : pirates) {
 			sb.append("== ").append(p.name).append(" (").append(p.slots).append(" slots");
@@ -149,6 +168,10 @@ public class BootyDivision {
 			j.key("taken_aboard").open();
 			for (Map.Entry<String, Integer> e : chat.takenAboard.entrySet()) j.field(e.getKey(), e.getValue());
 			j.close();
+			if (additionalChests != null) {
+				writeChestTiers(j, "additional_chests", additionalChests);
+				writeChestTiers(j, "total_chests_taken_aboard", totalChestTiers());
+			}
 			j.key("abandoned_hold_full").open();
 			for (Map.Entry<String, Integer> e : chat.abandoned.entrySet()) j.field(e.getKey(), e.getValue());
 			j.close();

@@ -8,22 +8,46 @@ import java.util.Deque;
  *   Den   a station period's end, from the chat log (StationClock periods)
  *   Lair  the final duty report the client shows (game log) at a round's end from the chat log's
  *         15-second warning; the chat round end itself if the game log has no such report
- *   CI    the forage period's duty report the client shows, from its game log (RumbleClock)
- * Each end arms auto scan for WINDOW_MS after it (D3), and once a report has been scanned for an end,
- * that end doesn't arm it again.
+ *   CI    the forage deadline, kept pending until scanned or superseded (RumbleClock)
+ * Den and Lair arm auto scan for WINDOW_MS; CI waits for the player to open the report.
+ * Once a report has been scanned for an end, that end doesn't arm it again.
  */
 final class AutoScanTrigger {
 
 	/** How long after a station end auto scan keeps looking for the duty report. */
 	static final long WINDOW_MS = 5_000;
+	static final long CI_STABLE_MS = 500;
 
 	private final Deque<Long> scanned = new ArrayDeque<>();
+	private long candidateEnd, candidateSince;
+	private String candidateReport;
 
 	/** The end (ms) that arms auto scan now, or 0 if none does. Ends of 0 are unknown. */
 	long armed(long now, long... ends) {
 		for (long end : ends)
-			if (end > 0 && now >= end && now - end <= WINDOW_MS && !scanned.contains(end)) return end;
+			if (unscanned(now, end, WINDOW_MS)) return end;
 		return 0;
+	}
+
+	long armedCi(long now, long end) { return end > 0 && now >= end && !scanned.contains(end) ? end : 0; }
+
+	private boolean unscanned(long now, long end, long window) {
+		return end > 0 && now >= end && now - end <= window && !scanned.contains(end);
+	}
+
+	/** Accept CI once its report has stopped changing briefly, with no fixed startup delay. */
+	boolean ciReportReady(long now, long end, String report) {
+		if (report == null || armedCi(now, end) == 0) {
+			candidateReport = null;
+			return false;
+		}
+		if (candidateEnd != end || !report.equals(candidateReport)) {
+			candidateEnd = end;
+			candidateReport = report;
+			candidateSince = now;
+			return false;
+		}
+		return now - candidateSince >= CI_STABLE_MS;
 	}
 
 	/** How close the client's final report must be to the chat's lair round end to be that round's. */

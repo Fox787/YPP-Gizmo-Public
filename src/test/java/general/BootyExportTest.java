@@ -178,11 +178,15 @@ class BootyExportTest {
 
 			BootyExporter.Result saved = BootyExporter.export(original, textFolder, gap -> {
 				assertEquals(196, gap.missing());
-				return true;
+				return new int[]{20, 50, 126};
 			});
 			Path inferred = original.runFiles.get(1);
 			String run = Files.readString(inferred);
 			assertTrue(run.contains("\"chest_count\":196"));
+			assertTrue(run.contains("\"chests_taken_aboard\":[20,50,126]"));
+			assertTrue(Files.readString(saved.jsonl).contains("\"additional_chests\":[20,50,126]"));
+			assertTrue(Files.readString(saved.jsonl).contains("\"total_chests_taken_aboard\":[20,50,1410]"));
+			assertTrue(Files.readString(saved.text).contains("Division total (small-medium-large): 1410-50-20"));
 			assertTrue(run.contains("\"rows\":[]"));
 			assertTrue(run.contains("\"started_at\":null"));
 			assertTrue(run.contains("\"source\":\"division_reconciliation\""));
@@ -193,6 +197,8 @@ class BootyExportTest {
 			BootyDivision duplicate = gapDivision(1480, 1284);
 			assertTrue(BootyExporter.export(duplicate, textFolder, gap -> fail("Prompted again")).duplicate);
 			assertEquals(List.of(observed, inferred), duplicate.runFiles);
+			assertArrayEquals(new int[]{20, 50, 126}, duplicate.additionalChests);
+			assertTrue(Files.readString(saved.text).contains("1410-50-20"));
 
 			BootyDivision moreTooltips = gapDivision(1480, 1284);
 			moreTooltips.pirates.get(0).items.put("Barrel", 1);
@@ -215,18 +221,103 @@ class BootyExportTest {
 	}
 
 	@Test
+	void acceptsWholeDivisionTotalsAndExportsOnlyTheCalculatedShortfall() throws IOException {
+		Path previousFolder = GameLog.dataFolder();
+		GameLog.setDataFolder(folder);
+		try {
+			BootyDivision division = gapDivision(1938, 543);
+			division.chat.takenAboard.put("lunar lockers", 292);
+			division.chat.takenAboard.put("dire chests", 161);
+			BootyExporter.Result saved = BootyExporter.export(division, folder.resolve("text"), gap -> {
+				assertEquals(942, gap.missing());
+				return gap.additionalFromTotals(new int[]{292, 575, 1071});
+			});
+			assertArrayEquals(new int[]{131, 283, 528}, division.additionalChests);
+			assertArrayEquals(new int[]{292, 575, 1071}, division.totalChestTiers());
+			String json = Files.readString(saved.jsonl);
+			assertTrue(json.contains("\"additional_chests\":[131,283,528]"));
+			assertTrue(json.contains("\"total_chests_taken_aboard\":[292,575,1071]"));
+			assertTrue(Files.readString(saved.text).contains("1071-575-292"));
+			assertTrue(Files.readString(division.runFiles.get(0)).contains("\"chest_count\":942"));
+			assertEquals(Map.of("wolf boxes", 543, "lunar lockers", 292, "dire chests", 161), division.chat.takenAboard);
+		} finally { GameLog.setDataFolder(previousFolder); }
+	}
+
+	@Test
+	void rejectsDivisionTotalsThatDisagreeWithOpenedOrLoggedChests() {
+		BootyExporter.ChestGap gap = BootyExporter.chestGap(latestDivision().chat);
+		for (int[] invalid : List.of(new int[]{1730}, new int[]{-1, 420, 1311}, new int[]{214, 522, 993},
+				new int[]{160, 522, 1048}, new int[]{214, 419, 1097}, new int[]{214, 797, 719}))
+			assertThrows(IllegalArgumentException.class, () -> gap.additionalFromTotals(invalid));
+	}
+
+	@Test
 	void skippingStillExportsTheDivision(@TempDir Path folder) throws IOException {
 		Path previousFolder = GameLog.dataFolder();
 		GameLog.setDataFolder(folder);
 		try {
 			BootyDivision division = gapDivision(1480, 1284);
-			BootyExporter.Result saved = BootyExporter.export(division, null, gap -> false);
+			BootyExporter.Result saved = BootyExporter.export(division, null, gap -> null);
 			assertTrue(Files.isRegularFile(saved.jsonl));
 			assertTrue(division.runFiles.isEmpty());
 			assertFalse(Files.exists(folder.resolve("emerald/runs")));
 		} finally {
 			GameLog.setDataFolder(previousFolder);
 		}
+	}
+
+	@Test
+	void repairsAnExistingCountOnlyLinkWithoutDuplicatingTheRun() throws IOException {
+		Path previousFolder = GameLog.dataFolder();
+		GameLog.setDataFolder(folder);
+		try {
+			BootyDivision original = latestDivision();
+			Path data = folder.resolve("emerald");
+			Path inferred = RunLog.writeUnobservedRun(data, original, "Jice", new int[]{0, 0, 429});
+			Files.writeString(inferred, Files.readString(inferred).replace(",\"chests_taken_aboard\":[0,0,429]", ""));
+			original.runFiles.add(inferred);
+			Path text = folder.resolve("text");
+			BootyExporter.Result initial = BootyExporter.export(original, text);
+			BootyDivision repaired = latestDivision();
+			BootyExporter.Result result = BootyExporter.export(repaired, text, gap -> {
+				assertEquals(429, gap.missing());
+				return new int[]{53, 102, 274};
+			});
+			assertTrue(result.replaced);
+			assertFalse(result.duplicate);
+			assertEquals(initial.text, result.text);
+			assertEquals(List.of(inferred), repaired.runFiles);
+			assertArrayEquals(new int[]{214, 522, 994}, repaired.totalChestTiers());
+			assertEquals(Map.of("wolf boxes", 720, "lunar lockers", 420, "dire chests", 161), repaired.chat.takenAboard);
+			assertTrue(Files.readString(result.text).contains("994-522-214"));
+			assertTrue(Files.readString(inferred).contains("\"chests_taken_aboard\":[53,102,274]"));
+			assertEquals(1, Files.readAllLines(result.jsonl).size());
+		} finally {
+			GameLog.setDataFolder(previousFolder);
+		}
+	}
+
+	@Test
+	void rejectsMissingNegativeOrMismatchedTierCounts() throws IOException {
+		Path previousFolder = GameLog.dataFolder();
+		GameLog.setDataFolder(folder);
+		try {
+			for (int[] invalid : List.of(new int[]{429}, new int[]{-1, 102, 328}, new int[]{53, 102, 273})) {
+				assertThrows(IllegalArgumentException.class,
+						() -> BootyExporter.export(latestDivision(), null, gap -> invalid));
+			}
+			assertFalse(Files.exists(folder.resolve("emerald/booty_divisions_Jice.jsonl")));
+			assertFalse(Files.exists(folder.resolve("emerald/runs")));
+		} finally {
+			GameLog.setDataFolder(previousFolder);
+		}
+	}
+
+	private static BootyDivision latestDivision() {
+		BootyDivision division = gapDivision(1730, 720);
+		division.chat.takenAboard.put("lunar lockers", 420);
+		division.chat.takenAboard.put("dire chests", 161);
+		return division;
 	}
 
 	private static BootyDivision gapDivision(int opened, int logged) {

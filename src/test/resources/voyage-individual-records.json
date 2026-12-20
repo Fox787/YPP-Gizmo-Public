@@ -4,6 +4,8 @@
     {"voyage":"woodhallow","ocean":"emerald","category":"Best dnav score in one DR, one pirate","value":31,"pirates":["Jice"]},
     {"voyage":"woodhallow","ocean":"emerald","category":"Best forage score in one DR, one pirate","value":87,"pirates":["Rock"]},
     {"voyage":"woodhallow","ocean":"emerald","category":"Most DCs in one forage","value":23,"pirates":["Rock"]},
+    {"voyage":"woodhallow","ocean":"emerald","category":"Most dire chests in one TH DR, one pirate","value":5,"pirates":["Hauler"],"source":"Synthetic TH test benchmark"},
+    {"voyage":"woodhallow","ocean":"emerald","category":"Best score in one TH DR, one pirate","value":10,"pirates":["Hauler"],"source":"Synthetic TH test benchmark"},
     {"voyage":"cursedIsles","ocean":"emerald","category":"Most cursed chests in one entry, one pirate","value":59,"pirates":["Toiygul"]},
     {"voyage":"cursedIsles","ocean":"emerald","category":"Most cursed chests in one forage, one pirate","value":10,"pirates":["Jice"]},
     {"voyage":"cursedIsles","ocean":"emerald","category":"Most frays in one entry, one pirate","value":17,"pirates":["Jice"]},

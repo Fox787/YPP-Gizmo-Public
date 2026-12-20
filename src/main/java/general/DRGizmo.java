@@ -150,7 +150,8 @@ public class DRGizmo {
 
 		int wolfStations = 0;
 		for (Container station : locateStations()) {
-			if (!isWolfStation(station)) continue;
+			if (!isWolfStation(station) && !(RecordChecker.DEN.equals(logActivity)
+					&& "Treasure Haul".equals(stationName(station)))) continue;
 			processWolfStation(station);
 			wolfStations++;
 		}
@@ -206,7 +207,8 @@ public class DRGizmo {
 				int[] tokens = tp == null ? null : readTokens(tp);
 
 				printStatus(name + " " + type + " " + Arrays.toString(tokens), true);
-				data.put(stationName, name, dr, tokens, getWolfScore(type, tokens));
+				data.put(stationName, name, dr, tokens, "Treasure Haul".equals(stationName)
+						? getTotalScore(stationName, tokens) : getWolfScore(type, tokens));
 			} catch (Exception e) {
 				printStatus("wolf row " + j + " failed in " + stationName + ": " + e, true);
 			}

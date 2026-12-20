@@ -25,7 +25,7 @@ class IndividualRecordsTest {
     void everyIndividualCategoryFromPuzzlePracticeHasItsOwnSettingsEntry(@TempDir Path folder) throws Exception {
         Files.writeString(folder.resolve(VoyageRecords.RECORDS), fixture());
         VoyageRecords records = new VoyageRecords(folder);
-        Map<String, Integer> expectedCounts = Map.of("woodhallow", 3, "cursedIsles", 22, "vampireLairs", 5);
+        Map<String, Integer> expectedCounts = Map.of("woodhallow", 5, "cursedIsles", 22, "vampireLairs", 5);
         for (String voyage : expectedCounts.keySet()) {
             Set<String> expected = VoyageRecords.parse(fixture()).stream()
                     .filter(r -> r.voyage.equals(voyage) && VoyageRecords.isIndividual(r))

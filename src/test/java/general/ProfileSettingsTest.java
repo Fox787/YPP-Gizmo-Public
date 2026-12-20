@@ -88,7 +88,7 @@ class ProfileSettingsTest {
             assertEquals("Werewolf Den", selector().getSelectedProfile());
             assertFalse(field(gui, "tokenScoring", JPanel.class).isVisible());
             assertTrue(field(gui, "forageScoring", JPanel.class).isVisible());
-            assertFalse(field(gui, "lairHaulScoring", JPanel.class).isVisible());
+            assertTrue(field(gui, "lairHaulScoring", JPanel.class).isVisible());
             assertTrue(field(gui, "dnavScoring", JPanel.class).isVisible());
             assertFalse(field(gui, "carpScoring", JPanel.class).isVisible());
             assertEquals(2, ((Number) stationField("navdouble").getValue()).intValue());

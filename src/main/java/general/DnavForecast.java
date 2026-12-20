@@ -1,14 +1,15 @@
 package main.java.general;
 
 /**
- * During a Woodhallow rumble, a forecast for the Dnav stations that follow it, using the community
- * sheet's pack model as Thalassa implements it (werewolves.py pack_size / duty_seconds):
- *   wolves(people, fray)  = max(people, 4) x 1.3^(fray - 1)
+ * During a Woodhallow rumble, a forecast for the Dnav stations that follow it:
+ *   crew base             = max(people, 4) up to six; 6 + 0.6 x (people - 6) above six
+ *   wolves(people, fray)   = crew base x 1.3^(fray - 1)
  *   werewolves            = rounded pack x share (0.4 + 0.1 x fray), rounded half up
- *   Dnav score needed     = werewolves x 200 points / 125 points per score = 1.6 per werewolf
+ *   Dnav score needed     = (unrounded werewolves x 200 - 100) / 125 points per score
  *   stations after fray n = 2:00 if n = 1, else 2:00 + 3:00 x survivors / people
  * The stations after fray n prepare fray n + 1. The team's pace is the navigators' score per
- * minute from the last duty report.
+ * minute from the last duty report. The larger-crew base is inferred from post-17 December 2026
+ * packs; score targets apply the same base to the navigation wave.
  */
 public final class DnavForecast {
 
@@ -37,7 +38,8 @@ public final class DnavForecast {
 	public java.util.Map<Integer, Double> odds;
 
 	public static double packRaw(int people, int fray) {
-		return Math.max(people, 4) * Math.pow(1.3, fray - 1);
+		double crewBase = people > 6 ? 6 + 0.6 * (people - 6) : Math.max(people, 4);
+		return crewBase * Math.pow(1.3, fray - 1);
 	}
 
 	/**
@@ -73,25 +75,25 @@ public final class DnavForecast {
 	/**
 	 * Werewolf points from one navigator's moons [singles, doubles, triples]. A lone single or double
 	 * comes after the triples; otherwise the fewest they can be worth: the worst order, still starting
-	 * with a Booch (a 125 board). A triple scores 3 x the board and leaves 173; a
-	 * double or single scores 2 x / 1 x and leaves 125. So 2 singles + 4 triples is worth at least
-	 * triple, single, triple, single, triple, triple = 1990.
+	 * on the fixed 71-point opening. A triple scores 3 x the board and leaves 173; a
+	 * double or single scores 2 x / 1 x and leaves 125. An early Booch cannot improve the opening.
 	 */
 	public static double navPoints(int[] moons) {
 		if (moons == null) return 0;
+		int opening = DnavPlan.START_BOARD;
 		int singles = Math.max(0, moons.length > 0 ? moons[0] : 0);
 		int doubles = Math.max(0, moons.length > 1 ? moons[1] : 0);
 		int triples = Math.max(0, moons.length > 2 ? moons[2] : 0);
-		// A lone single or double comes at the end: Booch, the triples, then it on the 173 board.
+		// A lone single or double comes at the end: the triples, then it on the 173 board.
 		if (triples > 0 && singles + doubles == 1)
-			return 3 * POINTS_PER_SCORE + (3 * (triples - 1) + (singles == 1 ? 1 : 2)) * TRIPLE_STRATEGY_POINTS_PER_SCORE;
-		// worst[s][d][t][b]: least points from s singles, d doubles and t triples on board b (0 = 125, 1 = 173).
-		double[][][][] worst = new double[singles + 1][doubles + 1][triples + 1][2];
-		double[] board = {POINTS_PER_SCORE, TRIPLE_STRATEGY_POINTS_PER_SCORE};
+			return 3 * opening + (3 * (triples - 1) + (singles == 1 ? 1 : 2)) * TRIPLE_STRATEGY_POINTS_PER_SCORE;
+		// Board indices: 0 = 125, 1 = 173, 2 = the fixed opening board.
+		double[][][][] worst = new double[singles + 1][doubles + 1][triples + 1][3];
+		double[] board = {POINTS_PER_SCORE, TRIPLE_STRATEGY_POINTS_PER_SCORE, opening};
 		for (int s = 0; s <= singles; s++)
 			for (int d = 0; d <= doubles; d++)
 				for (int t = 0; t <= triples; t++)
-					for (int b = 0; b < 2; b++) {
+					for (int b = 0; b < board.length; b++) {
 						if (s + d + t == 0) continue;
 						double best = Double.MAX_VALUE;
 						if (t > 0) best = Math.min(best, 3 * board[b] + worst[s][d][t - 1][1]);
@@ -99,7 +101,7 @@ public final class DnavForecast {
 						if (s > 0) best = Math.min(best, board[b] + worst[s - 1][d][t][0]);
 						worst[s][d][t][b] = best;
 					}
-		return worst[singles][doubles][triples][0];
+		return worst[singles][doubles][triples][2];
 	}
 
 	/**
