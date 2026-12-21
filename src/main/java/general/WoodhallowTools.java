@@ -33,7 +33,10 @@ final class WoodhallowTools {
 	/** Where the timers go: TIMERS_TOP, TIMERS_BOTTOM or TIMERS_BOTH (pref "timerplace", top by default). */
 	private final JComboBox<String> comboTimerPlace;
 	static final String TIMERS_TOP = "Top", TIMERS_BOTTOM = "Bottom", TIMERS_BOTH = "Top and bottom";
-	private final JLabel scanTimer = fitted(), scanShorthand = fitted();
+	/** Where the CI Homs counter goes: its own tab, above the Scan row, or nowhere (pref "homsplace", tab by default). */
+	private final JComboBox<String> comboHomsPlace;
+	static final String HOMS_TAB = "Tab", HOMS_BOTTOM = "Bottom", HOMS_OFF = "Disabled";
+	private final JLabel scanTimer = fitted(), scanShorthand = fitted(), scanRound = fitted();
 	private final JLabel baronStatus = new JLabel();
 	private final JTextArea baronActivities = new JTextArea();
 
@@ -136,6 +139,9 @@ final class WoodhallowTools {
 		checkBoxRumbleSound = option(rumble, prefs, "55s warning", "rumblesound", true);
 		HoverText.set(checkBoxRumbleSound, "Any rumble: a warning sound 5 seconds before each minute, in case you want to save your punch");
 
+		comboHomsPlace = placeChoice(rumble, prefs, "CI Homs: ", "homsplace", HOMS_TAB,
+				"<html>The Cursed Isles homunculus sword-colour counter:<br>its own Homs tab, above the Scan row, or not shown</html>",
+				HOMS_TAB, HOMS_BOTTOM, HOMS_OFF);
 		comboTimerPlace = timerPlace(sounds, prefs);
 		addWarningMatrix(sounds, prefs);
 		checkBoxPlankSound = option(sounds, prefs, "CI: Plank reminder", "planksound", true);
@@ -159,6 +165,8 @@ final class WoodhallowTools {
 		scanFont = font.deriveFont(Font.BOLD, font.getSize2D() * 1.45f);
 		scanTimer.setFont(scanFont);
 		scanShorthand.setFont(scanFont);
+		scanRound.setFont(scanFont);
+		HoverText.set(scanRound, "The Den fray you are on (R), then the Baron bout (TH) once he shows up.");
 	}
 
 	/** The Scan row's text size when it fits; smaller when the window is too narrow (fitScanRow). */
@@ -167,36 +175,40 @@ final class WoodhallowTools {
 
 	/**
 	 * Shrinks the Scan row's timer and text together when the row is narrower than they need at the usual
-	 * size (a narrow window, or a long line like "Waiting for wolf count"), so nothing is cut off at the edge.
+	 * size (a narrow window, or a long rumble shorthand), so nothing is cut off at the edge.
 	 */
 	private void fitScanRow() {
 		Container row = scanTimer.getParent();
 		if (row == null || row.getWidth() <= 0) return;
-		String key = row.getWidth() + "|" + scanTimer.getText() + "|" + scanShorthand.getText();
+		String key = row.getWidth() + "|" + scanRound.getText() + "|" + scanTimer.getText() + "|" + scanShorthand.getText();
 		if (key.equals(scanRowFittedFor)) return;
 		scanRowFittedFor = key;
 		scanTimer.setFont(scanFont);
 		scanShorthand.setFont(scanFont);
+		scanRound.setFont(scanFont);
 		row.invalidate();   // BoxLayout caches its sizes; a child's invalidate doesn't reach an already invalid row
 		int over = row.getPreferredSize().width - row.getWidth();
 		if (over > 0) {
-			int text = scanTimer.getPreferredSize().width + scanShorthand.getPreferredSize().width;
+			int text = scanRound.getPreferredSize().width + scanTimer.getPreferredSize().width
+					+ scanShorthand.getPreferredSize().width;
 			float scale = Math.max(0.5f, (text - over - 2) / (float) text);
 			Font smaller = scanFont.deriveFont(scanFont.getSize2D() * scale);
 			scanTimer.setFont(smaller);
 			scanShorthand.setFont(smaller);
+			scanRound.setFont(smaller);
 			row.invalidate();
 		}
 		((JComponent) row).revalidate();
 	}
 
-	/**
-	 * Keeps the timer first in the Scan row so buttons and secondary text cannot push it off the edge.
-	 */
+	/** After the Scan button: the Den round ("R5"), then on the right the timer and its shorthand. */
 	void addToScanRow(JPanel row) {
-		row.add(scanTimer, 0);
-		row.add(Box.createHorizontalStrut(5), 1);
+		row.add(Box.createHorizontalStrut(6));
+		row.add(scanRound);
+		row.add(Box.createHorizontalStrut(10));   // keeps "R2" and "4:41" apart in a narrow window
 		row.add(Box.createHorizontalGlue());
+		row.add(scanTimer);
+		row.add(Box.createHorizontalStrut(6));
 		row.add(scanShorthand);
 		row.add(Box.createHorizontalStrut(6));
 	}
@@ -205,8 +217,7 @@ final class WoodhallowTools {
 
 	private String baronText(long now) {
 		BaronClock baron = stationClock.baron();
-		if (!baron.active()) return stationClock.inDen() ? "Den round "
-				+ Math.max(1, stationClock.frayNumber() - (denEnds > now ? 1 : 0)) : "";
+		if (!baron.active()) return stationClock.inDen() ? frayLabel(denRound(now)) : "";
 		int bout = baron.boutNumber();
 		long next = baron.nextAt();
 		if (next > 0) return "Baron round " + bout + " done · Next bout ~" + clock(Math.max(0, next - now + 999) / 1000);
@@ -216,13 +227,25 @@ final class WoodhallowTools {
 		return boutTime(timer) + " · Baron round " + bout;
 	}
 
+	/** The Den fray being played; the one just finished while its stations run. */
+	private int denRound(long now) { return stationClock.frayNumber() - (denEnds > now ? 1 : 0); }
+
+	/** The Den's fray above the tabs: "Fray 5". */
+	static String frayLabel(int fray) { return "Fray " + Math.max(1, fray); }
+
+	/** The Den's fray beside the Scan button: "R5". */
+	static String roundLabel(int fray) { return "R" + Math.max(1, fray); }
+
+	/** The Baron's bout beside the Scan button once he shows up: "TH 2". */
+	static String baronRoundLabel(int bout) { return "TH " + Math.max(1, bout); }
+
 	private static String boutTime(BaronClock.BoutTimer timer) {
 		return (timer.estimated() ? "~" : "") + clock(timer.elapsed() / 1000);
 	}
 
 	/**
 	 * The Scan row, every tick: the plank warning, else the rumble timer and its shorthand, else the forage
-	 * timer (and a merc to plank), else the vampire lair round, else the Dnav stations and wolves left.
+	 * timer (and a merc to plank), else the vampire lair round, else the Dnav stations timer.
 	 */
 	private void updateScanRow(long now, long elapsed, long forageLeft, int toPlank, boolean plankAlert) {
 		String left = " ", right = " ";
@@ -269,14 +292,16 @@ final class WoodhallowTools {
 			if (lairLeft <= LAIR_WARNING_MS) leftColor = WARNING_RED;
 			right = LAIR_ROUND_LABEL;
 		} else if (dnavEnds > now) {
-			leftTip = "Time left on Woodhallow stations.";
-			rightTip = labelWolvesLeft.getToolTipText();
+			// The wolf count stays in the Dnav panel, not here; the timer goes red with it when the pace is behind.
+			leftTip = "Time left on Woodhallow stations; red when the wolves' pace is too slow.";
 			left = clock((dnavEnds - now + 999) / 1000);
-			right = labelWolvesLeft.getText();
-			rightColor = labelWolvesLeft.getForeground();
+			leftColor = labelWolvesLeft.getForeground();
 		}
-		if (timersBottom() && stationClock.inDen() && !stationClock.baron().active())
-			right = baronText(now) + (right.isBlank() ? "" : " · " + right);
+		String round = !timersBottom() || !stationClock.inDen() ? ""
+				: stationClock.baron().active() ? baronRoundLabel(stationClock.baron().boutNumber())
+				: roundLabel(denRound(now));
+		if (!round.equals(scanRound.getText())) scanRound.setText(round);
+		scanRound.setForeground(labelWolvesLeftColor);
 		if (!left.equals(scanTimer.getText())) scanTimer.setText(left);
 		scanTimer.setForeground(leftColor);
 		if (!right.equals(scanShorthand.getText())) scanShorthand.setText(right);
@@ -303,17 +328,25 @@ final class WoodhallowTools {
 	 * rumble, forage, Woodhallow station and vampire lair carpentry/treasure haul timers.
 	 */
 	private static JComboBox<String> timerPlace(JPanel section, Preferences prefs) {
-		JComboBox<String> place = new JComboBox<>(new String[]{TIMERS_TOP, TIMERS_BOTTOM, TIMERS_BOTH});
-		String saved = prefs.get("timerplace", TIMERS_TOP);
-		place.setSelectedItem(List.of(TIMERS_TOP, TIMERS_BOTTOM, TIMERS_BOTH).contains(saved) ? saved : TIMERS_TOP);
-		place.addActionListener(ev -> prefs.put("timerplace", (String) place.getSelectedItem()));
-		HoverText.set(place, "<html>Rumble, forage, Woodhallow station and vampire lair carpentry/treasure haul timers:<br>"
-				+ "top is a bar above the tabs, bottom is beside the Scan button</html>");
+		return placeChoice(section, prefs, "Timers: ", "timerplace", TIMERS_TOP,
+				"<html>Rumble, forage, Woodhallow station and vampire lair carpentry/treasure haul timers:<br>"
+				+ "top is a bar above the tabs, bottom is beside the Scan button</html>",
+				TIMERS_TOP, TIMERS_BOTTOM, TIMERS_BOTH);
+	}
+
+	/** A labelled drop-down of places, saved in pref key; an unknown saved value falls back to fallback. */
+	private static JComboBox<String> placeChoice(JPanel section, Preferences prefs, String label, String key,
+			String fallback, String tip, String... choices) {
+		JComboBox<String> place = new JComboBox<>(choices);
+		String saved = prefs.get(key, fallback);
+		place.setSelectedItem(List.of(choices).contains(saved) ? saved : fallback);
+		place.addActionListener(ev -> prefs.put(key, (String) place.getSelectedItem()));
+		HoverText.set(place, tip);
 		place.setMaximumSize(place.getPreferredSize());
 		JPanel row = new JPanel();
 		row.setLayout(new BoxLayout(row, BoxLayout.X_AXIS));
 		row.setAlignmentX(Component.LEFT_ALIGNMENT);
-		row.add(new JLabel("Timers: "));
+		row.add(new JLabel(label));
 		row.add(place);
 		section.add(row);
 		return place;
@@ -684,7 +717,7 @@ final class WoodhallowTools {
 	 * are open, and the Next Dnav forecast between stations at Woodhallow, from the first fray.
 	 */
 	JComponent forecastPanel() {
-		if (dnavArea.getComponentCount() == 0) {
+		if (panelDnav.getParent() != dnavArea) {
 			dnavArea.setLayout(new BoxLayout(dnavArea, BoxLayout.Y_AXIS));
 			panelDnav.setAlignmentX(Component.LEFT_ALIGNMENT);
 			rumbleForecast.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -694,6 +727,18 @@ final class WoodhallowTools {
 		return dnavArea;
 	}
 
+
+	/** Moves the Homs counter above the Scan row (bottom) or back into its tab's panel. */
+	private void placeHomunculi(boolean bottom) {
+		Container want = bottom ? dnavArea : panelHomunculi;
+		if (homunculi.getParent() == want) return;
+		Container was = homunculi.getParent();
+		if (bottom) { forecastPanel(); homunculi.setAlignmentX(Component.LEFT_ALIGNMENT); dnavArea.add(homunculi, 0); }
+		else panelHomunculi.add(homunculi, BorderLayout.NORTH);
+		for (Container c : new Container[]{was, want}) {
+			if (c instanceof JComponent j) { j.revalidate(); j.repaint(); }
+		}
+	}
 
 	private void updateRumble(long now) {
 		baronStatus.setText(baronText(now));
@@ -721,6 +766,9 @@ final class WoodhallowTools {
 		boolean ci = RecordChecker.CI.equals(selectedActivity);
 		if (sword.round() != homunculiRound) { homunculiRound = sword.round(); homunculi.reset(); }
 		boolean colours = ci && sword.showColours();
+		Object homsPlace = comboHomsPlace.getSelectedItem();
+		placeHomunculi(colours && HOMS_BOTTOM.equals(homsPlace));
+		colours &= HOMS_TAB.equals(homsPlace);
 		int homunculiTab = tabbedPane.indexOfComponent(panelHomunculi);
 		if (colours && homunculiTab < 0) {
 			tabBeforeHomunculi = userTab();
