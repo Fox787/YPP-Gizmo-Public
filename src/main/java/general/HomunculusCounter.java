@@ -9,7 +9,7 @@ import java.util.Map;
 import javax.swing.*;
 import javax.swing.plaf.basic.BasicButtonUI;
 
-/** Thalassa's sword-colour to drop-colour counter, shown in Gizmo's Homs tab. */
+/** Thalassa's sword-colour to drop-colour counter, shown in Gizmo's Homs tab or above the Scan row (the 'CI Homs' option). */
 final class HomunculusCounter extends JPanel {
 	private static final String[] SWORDS = {"White", "Yellow", "Purple", "Orange", "Blue", "Red", "Green", "Black"};
 	private static final String[] DROPS = {"Blue", "Blue", "Green", "Green", "Red", "Red", "Yellow", "Yellow"};
