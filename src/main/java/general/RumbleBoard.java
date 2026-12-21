@@ -238,12 +238,12 @@ public final class RumbleBoard extends JComponent {
 				g.drawString(String.valueOf(band.data[0]), left + 4,
 						band.centre() + (dropMetrics.getAscent() - dropMetrics.getDescent()) / 2);
 		}
-		// Label the highlighted window's endpoints first, then fit the other counts without overlap.
+		// Label the largest rectangles first; highlighted endpoints break equal-height ties.
 		List<Band> highlighted = bands.stream().filter(b -> inWindow(b.data[1], maxDamage)).toList();
 		List<Band> candidates = new ArrayList<>(bands);
-		candidates.sort(Comparator.comparingInt((Band b) -> highlighted.isEmpty() ? 1
+		candidates.sort(Comparator.comparingInt(Band::height).reversed().thenComparingInt(b -> highlighted.isEmpty() ? 1
 				: b == highlighted.get(0) || b == highlighted.get(highlighted.size() - 1) ? 0
-				: highlighted.contains(b) ? 1 : 2).thenComparing(Comparator.comparingInt(Band::height).reversed()));
+				: highlighted.contains(b) ? 1 : 2));
 		List<Integer> labelCentres = new ArrayList<>();
 		g.setFont(groups);
 		int labelH = groupMetrics.getHeight();

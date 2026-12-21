@@ -176,14 +176,18 @@ sounds use the same compact subsection headings without extra foldouts.
   Waiting rolls into the old station only if that station resumes or no other station is
   joined before the period ends. Scene switch times are not shifted to compensate for lag.
 
-Woodhallow also shows the forest round, then a Baron timer without champion names.
+Woodhallow also shows the forest round, then a Baron timer with the current champion beside it.
 The forest label reads Fray N. The Scan row has a separate R1/R2/etc. label during
 forest frays and stations, switching to TH 1/TH 2/etc. for Baron bouts. The round label
 stays separate from coloured rumble shorthand so its HTML renders normally.
+The large top countdown omits Forage/Haul activity labels while keeping Fray N above the tabs.
+Baron timers omit the tilde and show only the current champion, without the hauling-name list.
+Estimated starts remain marked in the saved bout data. When rumble group labels cannot all fit,
+larger rectangles get priority over thin strips; highlighted endpoints break equal-height ties.
 The timer is leftmost in both timer positions so it remains visible in narrow windows.
 Elapsed fight time runs for every Baron champion, including while you are hauling. It starts
 from the champion's chat announcement and resets for the next bout. The first bout uses an
-estimated start (marked ~) unless your own puzzle log supplies its actual start.
+estimated start unless your own puzzle log supplies its actual start; the saved data identifies the source.
 Between Baron bouts, Next bout counts down an estimated 24 seconds, measured from the result
 to the next champion announcement in Ice logs. The announcement starts the next bout.
 Den Treasure Haul scans score one point per chest and include score/min. Each scan also
@@ -199,9 +203,9 @@ TH (activity 51), rumbling (42), foraging (56), and waiting are timed separately
 Scene-based TH minutes include polling pauses up to five seconds when the same known
 activity is observed on both sides. Longer pauses, activity changes across a pause over
 two seconds, and missing opening or ending coverage leave the rate unknown. The raw
-timeline retains these pauses. The timer area lists the current states. Run files save champions, bout times and
+timeline retains these pauses. Run files save champions, bout times and
 the activity timeline, with time_source set to scene_activity for scene-timed TH rows.
-Unrecognised scene values appear as Activity <number> instead of Waiting. Every timeline
+Unrecognised scene values remain unknown instead of Waiting in the saved timeline. Every timeline
 visit saves its raw activity_code and timestamps, with separate visits when the number changes.
 Unknown activity intervals are excluded from scene-based TH minutes; observed hauling still supplies the rate.
 During Baron hauling, auto scan checks for the TH duty report every 100 ms and keeps its latest

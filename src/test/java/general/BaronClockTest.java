@@ -634,17 +634,17 @@ class BaronClockTest {
 				assertEquals("Starting", main.getText());
 				tick.invoke(tools, 300_000L);
 				assertTrue(bar.isVisible(), "the large timer must run while another pirate fights");
-				assertEquals("~0:06", main.getText());
+				assertEquals("0:06", main.getText());
 				assertTrue(detail.getText().isBlank());
-				assertEquals("~0:06", GuiTestFixture.field(tools, "scanTimer", JLabel.class).getText());
+				assertEquals("0:06", GuiTestFixture.field(tools, "scanTimer", JLabel.class).getText());
 				clock.message(TIRED, 384_000);
 				tick.invoke(tools, 389_000L);
-				assertEquals("Next ~0:19", main.getText());
+				assertEquals("Next 0:19", main.getText());
 				assertTrue(detail.getText().isBlank());
 				clock.message("Grizzled Baron says, \"Shoyoo! Step up an' face me!\"", 408_000);
 				tick.invoke(tools, 418_000L);
 				assertEquals("0:10", main.getText());
-				assertTrue(detail.getText().isBlank());
+				assertEquals("Shoyoo", detail.getText());
 				clock.message("The Grizzled Baron has beaten Shoyoo!", 480_000);
 				tick.invoke(tools, 483_000L);
 				assertEquals("1:12", main.getText());
@@ -663,7 +663,7 @@ class BaronClockTest {
 		});
 	}
 
-	@Test void showsOnlyTheBoutTimerAndCountdownAtTheLeftInBothPositions() throws Exception {
+	@Test void showsChampionBesideTheTimerAndHidesTheHaulingList() throws Exception {
 		var prefs = new MemoryPreferences(null, "");
 		try {
 			SwingUtilities.invokeAndWait(() -> {
@@ -689,6 +689,7 @@ class BaronClockTest {
 					tick.invoke(tools, 20_000L);
 					assertFalse(((JLabel)label.get(tools)).isVisible(), "no duplicate champion status beside the timer");
 					assertEquals("0:06", ((JLabel)bottom.get(tools)).getText());
+					assertEquals("Jice", GuiTestFixture.field(tools, "labelForageDetail", JLabel.class).getText());
 					assertTrue(GuiTestFixture.field(tools, "scanShorthand", JLabel.class).getText().isBlank());
 					assertSame(bottom.get(tools), row.getComponent(0));
 					for (int width : new int[]{100, 140, 180, 250}) {
@@ -703,6 +704,7 @@ class BaronClockTest {
 					assertEquals(6, topTimer.getX());
 					assertTrue(topTimer.getWidth() >= topTimer.getPreferredSize().width);
 					var states = WoodhallowTools.class.getDeclaredField("baronActivities"); states.setAccessible(true);
+					assertFalse(((JTextArea) states.get(tools)).isVisible(), "hide the list of haulers and waiting pirates");
 					String stateText = ((JTextArea) states.get(tools)).getText();
 					assertTrue(stateText.contains("TH: Other"));
 					assertFalse(stateText.contains("Jice"));
@@ -711,7 +713,7 @@ class BaronClockTest {
 					clock.message(TIRED, 105_000);
 					tick.invoke(tools, 110_000L);
 					assertFalse(((JLabel)label.get(tools)).isVisible());
-					assertEquals("Next ~0:19", ((JLabel)bottom.get(tools)).getText());
+					assertEquals("Next 0:19", ((JLabel)bottom.get(tools)).getText());
 					clock.message("Grizzled Baron says, \"Other! Step up an' face me!\"", 129_000);
 					var local = WoodhallowTools.class.getDeclaredField("rumbleClock"); local.setAccessible(true);
 					RumbleClock localClock = (RumbleClock) local.get(tools);
@@ -720,6 +722,7 @@ class BaronClockTest {
 					tick.invoke(tools, 170_000L);
 					assertFalse(((JLabel)label.get(tools)).isVisible());
 					assertEquals("0:41", ((JLabel)bottom.get(tools)).getText());
+					assertEquals("Other", GuiTestFixture.field(tools, "labelForageDetail", JLabel.class).getText());
 					clock.message(END, 200_000);
 					tick.invoke(tools, 201_000L);
 					assertFalse(((JLabel)label.get(tools)).isVisible());
