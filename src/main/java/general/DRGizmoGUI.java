@@ -312,7 +312,12 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 		long end = autoScanTrigger.armed(now, activityTracker.lastStationEnd(now),
 				haulEnd,
 				AutoScanTrigger.lairEnd(now, stationClock.lastLairRoundEnd(), woodhallowTools.lastFinalReport()));
-		if (end == 0) end = autoScanTrigger.armedCi(now, woodhallowTools.ciAutoScanEnd());
+		boolean ciEnd = false;
+		if (end == 0) {
+			end = autoScanTrigger.armedCi(now, woodhallowTools.ciAutoScanEnd());
+			ciEnd = end != 0;
+		}
+		if (ciEnd && autoScanTrigger.ciWaiting(now)) return;
 		if (end == 0 && !watchHaul) return;
 		try {
 			// Look quietly first, so an empty attempt doesn't fill the Output tab.
@@ -335,6 +340,12 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 			if (key.equals(lastScannedReport)) { autoScanTrigger.ciReportReady(now, end, null); return; } // still the previous report
 			String activity = RecordChecker.activityOf(found);
 			if (!autoScanWanted(activity)) return;        // not an activity the player opted into
+			// CI: an older ship report can still be on screen when the forage ends. Skip it and look again.
+			if ((ciEnd || RecordChecker.CI.equals(activity)) && !AutoScanTrigger.isForageReport(found)) {
+				autoScanTrigger.ciNotForage(now);
+				printStatus("Auto scan: the open duty report has no Foraging; trying again in 1 s", true);
+				return;
+			}
 			if (RecordChecker.CI.equals(activity) && !autoScanTrigger.ciReportReady(now, end, key)) return;
 			autoScanTrigger.scanned(end);
 			if (scanDebug.getDocument().getLength() != 0) printStatus(scanDebug.getText().stripTrailing(), true);

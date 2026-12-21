@@ -70,6 +70,44 @@ class HomunculusTabTest {
 		}
 	}
 
+	@Test
+	void bottomShowsTheCounterAboveTheScanRowAndDisabledShowsNothing() throws Exception {
+		for (String place : new String[]{WoodhallowTools.HOMS_BOTTOM, WoodhallowTools.HOMS_OFF}) {
+			Preferences prefs = Preferences.userRoot().node("gizmo-homs-test-" + UUID.randomUUID());
+			int previousVolume = Sounds.volume();
+			try {
+				prefs.putBoolean("planksound", false);
+				prefs.putBoolean("rumblesound", false);
+				prefs.putInt("soundvolume", 0);
+				prefs.put("homsplace", place);
+				SwingUtilities.invokeAndWait(() -> {
+					var tabs = new JTabbedPane();
+					var output = new JPanel();
+					tabs.addTab("Output", output);
+					var station = new StationClock();
+					var tools = new WoodhallowTools(null, tabs, prefs, station, new ActivityTracker(null, station),
+							new JPanel(), new JPanel(), new JPanel());
+					tools.setActivity(RecordChecker.CI);
+					JComponent bottom = tools.forecastPanel();
+					RumbleClock clock = field(tools, "rumbleClock", RumbleClock.class);
+					HomunculusCounter counter = field(tools, "homunculi", HomunculusCounter.class);
+					clock.feed(SWORD, 10_000);
+					tick(tools);
+					assertEquals(-1, tabs.indexOfTab("Homs"), place + ": no Homs tab");
+					assertSame(output, tabs.getSelectedComponent(), place + ": stay on Output");
+					assertEquals(WoodhallowTools.HOMS_BOTTOM.equals(place), SwingUtilities.isDescendingFrom(counter, bottom),
+							place + ": counter above the Scan row only for Bottom");
+					clock.ciSwordfight().chat("Game over. Winners: Alice.");
+					tick(tools);
+					assertFalse(SwingUtilities.isDescendingFrom(counter, bottom), place + ": gone after the fight");
+				});
+			} finally {
+				Sounds.setVolume(previousVolume);
+				prefs.removeNode();
+			}
+		}
+	}
+
 	private static void tick(WoodhallowTools tools) {
 		try {
 			var method = WoodhallowTools.class.getDeclaredMethod("updateRumble", long.class);
