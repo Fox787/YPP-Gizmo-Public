@@ -177,6 +177,9 @@ sounds use the same compact subsection headings without extra foldouts.
   joined before the period ends. Scene switch times are not shifted to compensate for lag.
 
 Woodhallow also shows the forest round, then a Baron timer without champion names.
+The forest label reads Fray N. The Scan row has a separate R1/R2/etc. label during
+forest frays and stations, switching to TH 1/TH 2/etc. for Baron bouts. The round label
+stays separate from coloured rumble shorthand so its HTML renders normally.
 The timer is leftmost in both timer positions so it remains visible in narrow windows.
 Elapsed fight time runs for every Baron champion, including while you are hauling. It starts
 from the champion's chat announcement and resets for the next bout. The first bout uses an

@@ -33,7 +33,7 @@ final class WoodhallowTools {
 	/** Where the timers go: TIMERS_TOP, TIMERS_BOTTOM or TIMERS_BOTH (pref "timerplace", top by default). */
 	private final JComboBox<String> comboTimerPlace;
 	static final String TIMERS_TOP = "Top", TIMERS_BOTTOM = "Bottom", TIMERS_BOTH = "Top and bottom";
-	private final JLabel scanTimer = fitted(), scanShorthand = fitted();
+	private final JLabel scanTimer = fitted(), scanShorthand = fitted(), scanRound = fitted();
 	private final JLabel baronStatus = new JLabel();
 	private final JTextArea baronActivities = new JTextArea();
 
@@ -159,6 +159,8 @@ final class WoodhallowTools {
 		scanFont = font.deriveFont(Font.BOLD, font.getSize2D() * 1.45f);
 		scanTimer.setFont(scanFont);
 		scanShorthand.setFont(scanFont);
+		scanRound.setFont(scanFont);
+		HoverText.set(scanRound, "The Den fray you are on (R), then the Baron bout (TH) once he shows up.");
 	}
 
 	/** The Scan row's text size when it fits; smaller when the window is too narrow (fitScanRow). */
@@ -172,19 +174,21 @@ final class WoodhallowTools {
 	private void fitScanRow() {
 		Container row = scanTimer.getParent();
 		if (row == null || row.getWidth() <= 0) return;
-		String key = row.getWidth() + "|" + scanTimer.getText() + "|" + scanShorthand.getText();
+		String key = row.getWidth() + "|" + scanRound.getText() + "|" + scanTimer.getText() + "|" + scanShorthand.getText();
 		if (key.equals(scanRowFittedFor)) return;
 		scanRowFittedFor = key;
 		scanTimer.setFont(scanFont);
 		scanShorthand.setFont(scanFont);
+		scanRound.setFont(scanFont);
 		row.invalidate();   // BoxLayout caches its sizes; a child's invalidate doesn't reach an already invalid row
 		int over = row.getPreferredSize().width - row.getWidth();
 		if (over > 0) {
-			int text = scanTimer.getPreferredSize().width + scanShorthand.getPreferredSize().width;
+			int text = scanRound.getPreferredSize().width + scanTimer.getPreferredSize().width + scanShorthand.getPreferredSize().width;
 			float scale = Math.max(0.5f, (text - over - 2) / (float) text);
 			Font smaller = scanFont.deriveFont(scanFont.getSize2D() * scale);
 			scanTimer.setFont(smaller);
 			scanShorthand.setFont(smaller);
+			scanRound.setFont(smaller);
 			row.invalidate();
 		}
 		((JComponent) row).revalidate();
@@ -196,6 +200,8 @@ final class WoodhallowTools {
 	void addToScanRow(JPanel row) {
 		row.add(scanTimer, 0);
 		row.add(Box.createHorizontalStrut(5), 1);
+		row.add(scanRound, 2);
+		row.add(Box.createHorizontalStrut(5), 3);
 		row.add(Box.createHorizontalGlue());
 		row.add(scanShorthand);
 		row.add(Box.createHorizontalStrut(6));
@@ -205,8 +211,7 @@ final class WoodhallowTools {
 
 	private String baronText(long now) {
 		BaronClock baron = stationClock.baron();
-		if (!baron.active()) return stationClock.inDen() ? "Den round "
-				+ Math.max(1, stationClock.frayNumber() - (denEnds > now ? 1 : 0)) : "";
+		if (!baron.active()) return stationClock.inDen() ? frayLabel(denRound(now)) : "";
 		int bout = baron.boutNumber();
 		long next = baron.nextAt();
 		if (next > 0) return "Baron round " + bout + " done · Next bout ~" + clock(Math.max(0, next - now + 999) / 1000);
@@ -215,6 +220,14 @@ final class WoodhallowTools {
 		if (timer.finished()) return "Baron round " + bout + " done · " + boutTime(timer);
 		return boutTime(timer) + " · Baron round " + bout;
 	}
+
+	private int denRound(long now) {
+		return stationClock.frayNumber() - (denEnds > now ? 1 : 0);
+	}
+
+	static String frayLabel(int round) { return "Fray " + Math.max(1, round); }
+	static String roundLabel(int round) { return "R" + Math.max(1, round); }
+	static String baronRoundLabel(int bout) { return "TH " + Math.max(1, bout); }
 
 	private static String boutTime(BaronClock.BoutTimer timer) {
 		return (timer.estimated() ? "~" : "") + clock(timer.elapsed() / 1000);
@@ -270,13 +283,12 @@ final class WoodhallowTools {
 			right = LAIR_ROUND_LABEL;
 		} else if (dnavEnds > now) {
 			leftTip = "Time left on Woodhallow stations.";
-			rightTip = labelWolvesLeft.getToolTipText();
 			left = clock((dnavEnds - now + 999) / 1000);
-			right = labelWolvesLeft.getText();
-			rightColor = labelWolvesLeft.getForeground();
 		}
-		if (timersBottom() && stationClock.inDen() && !stationClock.baron().active())
-			right = baronText(now) + (right.isBlank() ? "" : " · " + right);
+		String round = !timersBottom() || !stationClock.inDen() ? ""
+				: stationClock.baron().active() ? baronRoundLabel(stationClock.baron().boutNumber()) : roundLabel(denRound(now));
+		if (!round.equals(scanRound.getText())) scanRound.setText(round);
+		scanRound.setForeground(labelWolvesLeftColor);
 		if (!left.equals(scanTimer.getText())) scanTimer.setText(left);
 		scanTimer.setForeground(leftColor);
 		if (!right.equals(scanShorthand.getText())) scanShorthand.setText(right);
