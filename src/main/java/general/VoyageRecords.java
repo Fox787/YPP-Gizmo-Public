@@ -402,7 +402,7 @@ public final class VoyageRecords {
 		switch (kind) {
 			case SCORE: return "vampireLairs".equals(voyage) ? "most total chests" : "best score";
 			case CHESTS: return "most " + topChests(voyage);
-			case DR_CHESTS: return "most " + topChests(voyage) + " in one DR";
+			case DR_CHESTS: return "most " + topChests(voyage) + ("woodhallow".equals(voyage) ? " in one forage" : " in one DR");
 			case DR_SCORE: return "vampireLairs".equals(voyage) ? "most total chests in one fray" : "best forage score in one DR";
 			case DR_NAV: return "best dnav score in one DR";
 			case TH_CHESTS: return "most dire chests in one TH DR";
