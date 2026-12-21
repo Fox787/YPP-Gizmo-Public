@@ -8,7 +8,9 @@ import java.util.Deque;
  *   Den   a station period's end, from the chat log (StationClock periods)
  *   Lair  the final duty report the client shows (game log) at a round's end from the chat log's
  *         15-second warning; the chat round end itself if the game log has no such report
- *   CI    the forage deadline, kept pending until scanned or superseded (RumbleClock)
+ *   CI    the forage deadline, kept pending until scanned or superseded (RumbleClock). A report
+ *         without Foraging (an older ship report still on screen) is skipped and looked for again
+ *         CI_RETRY_MS later.
  * Den and Lair arm auto scan for WINDOW_MS; CI waits for the player to open the report.
  * Once a report has been scanned for an end, that end doesn't arm it again.
  */
@@ -17,10 +19,13 @@ final class AutoScanTrigger {
 	/** How long after a station end auto scan keeps looking for the duty report. */
 	static final long WINDOW_MS = 5_000;
 	static final long CI_STABLE_MS = 500;
+	/** After skipping a CI report without Foraging, wait this long before looking again. */
+	static final long CI_RETRY_MS = 1_000;
 
 	private final Deque<Long> scanned = new ArrayDeque<>();
 	private long candidateEnd, candidateSince;
 	private String candidateReport;
+	private long ciRetryAt;
 
 	/** The end (ms) that arms auto scan now, or 0 if none does. Ends of 0 are unknown. */
 	long armed(long now, long... ends) {
@@ -49,6 +54,20 @@ final class AutoScanTrigger {
 		}
 		return now - candidateSince >= CI_STABLE_MS;
 	}
+
+	/** A CI report is the forage's only if it has a Foraging station; older ship reports don't. */
+	static boolean isForageReport(DRGroupData report) {
+		return report != null && report.data.containsKey(RecordChecker.FORAGE);
+	}
+
+	/** The CI report on screen isn't the forage's: forget it and look again in CI_RETRY_MS. */
+	void ciNotForage(long now) {
+		candidateReport = null;
+		ciRetryAt = now + CI_RETRY_MS;
+	}
+
+	/** True while waiting to look again after skipping a CI report. */
+	boolean ciWaiting(long now) { return now < ciRetryAt; }
 
 	/** How close the client's final report must be to the chat's lair round end to be that round's. */
 	static final long LAIR_MATCH_MS = 5_000;
