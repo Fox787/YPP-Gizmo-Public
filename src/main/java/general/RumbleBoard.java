@@ -233,8 +233,11 @@ public final class RumbleBoard extends JComponent {
 		g.setStroke(new BasicStroke(1f));
 		g.setFont(drop);
 		g.setColor(Color.BLACK);
+		// Digits are shorter than the font's full line box, so adjacent thick bands
+		// can each carry a number without reserving unused ascent/descent space.
+		int dropH = digitHeight(drop, g);
 		for (Band band : bands) {
-			if (band.height() >= dropMetrics.getHeight() + 2)
+			if (band.height() >= dropH + 2)
 				g.drawString(String.valueOf(band.data[0]), left + 4,
 						band.centre() + (dropMetrics.getAscent() - dropMetrics.getDescent()) / 2);
 		}
@@ -246,7 +249,7 @@ public final class RumbleBoard extends JComponent {
 				: highlighted.contains(b) ? 1 : 2));
 		List<Integer> labelCentres = new ArrayList<>();
 		g.setFont(groups);
-		int labelH = groupMetrics.getHeight();
+		int labelH = digitHeight(groups, g);
 		for (Band band : candidates) {
 			int centre = Math.max(labelH / 2, Math.min(hgt - (labelH + 1) / 2, band.centre()));
 			if (band.height() <= 0 || hgt < labelH
@@ -259,5 +262,10 @@ public final class RumbleBoard extends JComponent {
 			g.drawLine(left - 4, band.centre(), left - 2, band.centre());
 		}
 		g.dispose();
+	}
+
+	private static int digitHeight(Font font, Graphics2D graphics) {
+		return Math.max(1, (int) Math.ceil(font.createGlyphVector(graphics.getFontRenderContext(), "0123456789")
+				.getVisualBounds().getHeight()));
 	}
 }

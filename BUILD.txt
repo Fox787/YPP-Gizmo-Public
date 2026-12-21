@@ -184,6 +184,8 @@ The large top countdown omits Forage/Haul activity labels while keeping Fray N a
 Baron timers omit the tilde and show only the current champion, without the hauling-name list.
 Estimated starts remain marked in the saved bout data. When rumble group labels cannot all fit,
 larger rectangles get priority over thin strips; highlighted endpoints break equal-height ties.
+Label spacing uses the digits' actual height, so every sufficiently thick rectangle can show its
+group count and drop-off number when they fit, including adjacent rectangles of the same thickness.
 The timer is leftmost in both timer positions so it remains visible in narrow windows.
 Elapsed fight time runs for every Baron champion, including while you are hauling. It starts
 from the champion's chat announcement and resets for the next bout. The first bout uses an
