@@ -8,3 +8,36 @@ dist/
 *.iml
 out-src/
 /*-source.zip
+
+# Other build outputs
+target/
+build/
+bin/
+.gradle/
+*.war
+*.ear
+
+# IDE and editor files
+*.classpath
+.classpath
+.project
+.settings/
+*.iws
+*.ipr
+*.code-workspace
+*.swp
+*.swo
+*~
+
+# Local logs, temporary files and preferences
+*.log
+*.tmp
+tmp/
+temp/
+*.prefs
+
+# Operating system files
+.DS_Store
+.AppleDouble
+.LSOverride
+Thumbs.db

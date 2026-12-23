@@ -45,12 +45,141 @@ public final class RunLog {
 	private static final Pattern REPORT_VOYAGE = Pattern.compile("\"voyage\":\"([^\"]+)\"");
 	private static final Pattern LOOT_ROW = Pattern.compile(
 			"\\{\"station\":\"(Foraging|Treasure Haul)\",\"pirate\":\"([^\"]+)\",[^{}]*?\"tokens\":\\[(\\d+),(\\d+),(\\d+)\\]");
+	// Field order matches toJson; timing details after seconds are optional.
+	private static final Pattern SCORE_ROW = Pattern.compile(
+			"\\{\"station\":\"([^\"]+)\",\"pirate\":\"([^\"]+)\",\"rating\":(?:\"([^\"]*)\"|null),"
+			+ "\"score\":(-?\\d+),\"tokens\":\\[([^\\]]*)\\],\"seconds\":(null|[\\d.]+)([^{}]*)\\}");
+	private static final Pattern NAV_POINTS = Pattern.compile("\"navigation_points\":([\\d.]+)");
+	private static final Pattern SAVED_RATE = Pattern.compile("\"score_per_minute\":(-?[\\d.]+)");
 
 	static final int KEEP_RUNS = 10;
 
 	private final Preferences prefs;
+	private Path boutLog;
+	private final java.util.Set<String> savedBouts = new java.util.HashSet<>();
+	private static final Pattern BOUT_KEY = Pattern.compile("\"baron_started\":(\\d+),\"number\":(\\d+)");
 
 	public RunLog(Preferences prefs) { this.prefs = prefs; }
+
+	/** Independent of duty-report scans and booty exports; one completed stage per line. */
+	void recordBaronBouts(BaronClock clock, GameLog.Info game) throws IOException {
+		if (game == null || game.pirate == null || game.ocean == null) return;
+		long started = clock.start();
+		List<BaronClock.BoutTiming> bouts = clock.bouts();
+		if (bouts.stream().noneMatch(bout -> bout.end() > 0)) return;
+		Path output = GameLog.dataFolder().resolve(game.ocean.toLowerCase(Locale.ROOT))
+				.resolve("baron_bouts_" + game.pirate + ".jsonl");
+		GameLog.requireOutputPath(output);
+		if (!output.equals(boutLog)) {
+			savedBouts.clear();
+			if (Files.exists(output)) {
+				try (var reader = Files.newBufferedReader(output, StandardCharsets.UTF_8)) {
+					String line;
+					while ((line = reader.readLine()) != null) {
+						Matcher key = BOUT_KEY.matcher(line);
+						if (line.endsWith("}") && key.find()) savedBouts.add(key.group(1) + ":" + key.group(2));
+					}
+				}
+			}
+			boutLog = output;
+		}
+		for (var bout : bouts) {
+			String key = started + ":" + bout.number();
+			if (bout.end() == 0 || savedBouts.contains(key)) continue;
+			var json = new BootyDivision.Json().open().field("baron_started", started);
+			writeBout(json, bout);
+			json.field("observer", game.pirate).field("ocean", game.ocean).field("vessel_id", game.vesselId).close();
+			Files.createDirectories(output.getParent());
+			Files.writeString(output, json + "\n", StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+			savedBouts.add(key);
+		}
+	}
+
+	private static void writeBout(BootyDivision.Json json, BaronClock.BoutTiming bout) {
+		json.field("number", bout.number()).field("pirate", bout.pirate())
+				.field("started", bout.start()).field("ended", bout.end() > 0 ? bout.end() : null)
+				.field("seconds", bout.end() > 0 ? Math.max(0, bout.end() - bout.start()) / 1000.0 : null)
+				.field("crew_size", bout.crew() > 0 ? bout.crew() : null).field("difficulty", bout.difficulty())
+				.field("outcome", bout.outcome()).field("start_source", bout.startSource());
+	}
+
+	/** Saved reports from the latest run, independent of the editable DR tree and export queue. */
+	DRPersistantData latestReports() throws IOException {
+		GameLog.Info game = GameLog.read();
+		Path file = game != null && game.pirate != null && game.ocean != null
+				? latestRun(game.pirate, game.ocean) : current();
+		return readReports(file);
+	}
+
+	Path latestRun(String pirate, String ocean) throws IOException {
+		Path directory = GameLog.dataFolder().resolve(ocean.toLowerCase(Locale.ROOT)).resolve("runs");
+		if (!Files.isDirectory(directory)) return null;
+		Pattern name = Pattern.compile("run_(\\d{8}-\\d{6})(?:-(\\d+))?_" + Pattern.quote(pirate) + "\\.jsonl",
+				Pattern.CASE_INSENSITIVE);
+		Path latest = null;
+		String stamp = "";
+		int copy = 0;
+		try (var files = Files.newDirectoryStream(directory, "run_*.jsonl")) {
+			for (Path file : files) {
+				Matcher match = name.matcher(file.getFileName().toString());
+				if (!match.matches() || !Files.isRegularFile(file)) continue;
+				int suffix = match.group(2) == null ? 1 : Integer.parseInt(match.group(2));
+				if (match.group(1).compareTo(stamp) > 0 || (match.group(1).equals(stamp) && suffix > copy)) {
+					latest = file;
+					stamp = match.group(1);
+					copy = suffix;
+				}
+			}
+		}
+		return latest;
+	}
+
+	static DRPersistantData readReports(Path file) throws IOException {
+		DRPersistantData result = new DRPersistantData();
+		if (file == null || !Files.exists(file)) return result;
+		try (var reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+			String line;
+			while ((line = reader.readLine()) != null) {
+				// A client may still be appending the last line. Never use a partial report.
+				if (!line.endsWith("}")) continue;
+				int rows = line.indexOf("\"rows\":[");
+				if (rows < 0) continue;
+				DRGroupData report = new DRGroupData();
+				Matcher voyage = REPORT_VOYAGE.matcher(line.substring(0, rows));
+				if (voyage.find()) report.setActivity(switch (voyage.group(1)) {
+					case "woodhallow" -> RecordChecker.DEN;
+					case "cursedIsles" -> RecordChecker.CI;
+					case "vampireLairs" -> RecordChecker.LAIR;
+					default -> null;
+				});
+				ActivityTracker.Period timing = new ActivityTracker.Period();
+				Matcher row = SCORE_ROW.matcher(line.substring(rows));
+				while (row.find()) {
+					double seconds = "null".equals(row.group(6)) ? 0 : Double.parseDouble(row.group(6));
+					if (seconds > 0 && seconds * 1000 < ActivityTracker.MIN_SCORE_MS) continue;
+					int[] tokens = row.group(5).isEmpty() ? null
+							: Arrays.stream(row.group(5).split(",")).map(String::trim).mapToInt(Integer::parseInt).toArray();
+					report.put(row.group(1), row.group(2), row.group(3), tokens, Integer.parseInt(row.group(4)));
+					ActivityTracker.Row timed = new ActivityTracker.Row();
+					timed.station = row.group(1);
+					timed.pirate = row.group(2);
+					timed.tokens = tokens;
+					timed.score = Integer.parseInt(row.group(4));
+					timed.ms = Math.round(seconds * 1000);
+					timed.woodhallowNav = RecordChecker.DEN.equals(report.getActivity()) && "Navigating".equals(timed.station);
+					if (timed.woodhallowNav) {
+						Matcher points = NAV_POINTS.matcher(row.group(7));
+						Matcher rate = SAVED_RATE.matcher(row.group(7));
+						if (points.find()) timed.navFloor = Double.parseDouble(points.group(1));
+						else if (rate.find()) timed.navFloor = Double.parseDouble(rate.group(1)) * seconds / 60 * DnavForecast.POINTS_PER_SCORE;
+					}
+					timing.rows.add(timed);
+				}
+				if (!report.isEmpty()) result.add(report, timing);
+			}
+		}
+		return result;
+	}
 
 	/** Next report goes into a new run file (called on arriving at Woodhallow). */
 	public void startNewRun() {
@@ -195,6 +324,26 @@ public final class RunLog {
 				&& ocean.equalsIgnoreCase(directory.getParent().getFileName().toString())
 				&& file.getFileName().toString().toLowerCase(Locale.ROOT)
 						.endsWith("_" + pirate.toLowerCase(Locale.ROOT) + ".jsonl");
+	}
+
+	/** Pending reports whose timestamps fall within this division's observed voyage. */
+	static List<Path> forDivision(List<Path> files, ChatLog.Segment chat) throws IOException {
+		if (chat == null || chat.startedAt == null || chat.openedAt == null) return files;
+		List<Path> matching = new ArrayList<>();
+		for (Path file : files) {
+			if (!Files.isRegularFile(file)) continue;
+			try (var reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+				String line;
+				while ((line = reader.readLine()) != null) {
+					LocalDateTime time = reportTime(line);
+					if (time != null && !time.isBefore(chat.startedAt) && !time.isAfter(chat.openedAt)) {
+						matching.add(file);
+						break;
+					}
+				}
+			}
+		}
+		return matching;
 	}
 
 	/** Run files for this pirate and ocean that have yet to be linked to an export. */
@@ -405,11 +554,24 @@ public final class RunLog {
 		j.field("ended", p.end);
 		j.field("ended_at", LocalDateTime.ofInstant(Instant.ofEpochMilli(p.end), ZoneId.systemDefault()).toString());
 		j.field("period_from_chat_log", p.timedToTimer);
+		if (!p.stationActivity.isEmpty()) {
+			j.key("station_activity").openArray();
+			for (var event : p.stationActivity)
+				j.open().field("pirate", event.pirate()).field("activity_code", event.code()).field("observed", event.at()).close();
+			j.closeArray();
+		}
+		if (!p.sceneReads.isEmpty()) {
+			j.key("scene_reads").openArray();
+			for (var read : p.sceneReads)
+				j.open().field("observed", read.at()).field("readable", read.readable()).field("detail", read.detail()).close();
+			j.closeArray();
+		}
 		if (!p.baronBouts.isEmpty()) {
 			j.key("baron_bouts").openArray();
 			for (var bout : p.baronBouts) {
-				j.open().field("number", bout.number()).field("pirate", bout.pirate())
-						.field("started", bout.start()).field("ended", bout.end() > 0 ? bout.end() : null).close();
+				j.open();
+				writeBout(j, bout);
+				j.close();
 			}
 			j.closeArray();
 		}
@@ -433,8 +595,10 @@ public final class RunLog {
 			if (r.tokens != null) for (int t : r.tokens) j.value(t);
 			j.closeArray();
 			j.field("seconds", r.ms > 0 ? r.ms / 1000.0 : null);
+			if (!r.timingIssue.isEmpty()) j.field("timing_issue", r.timingIssue);
 			if (r.sceneHaul) j.field("time_source", "scene_activity");
 			j.field("score_per_minute", r.hasRate() ? Math.round(ActivityTracker.rate(r) * 100) / 100.0 : null);
+			if (r.woodhallowNav) j.field("navigation_points", ActivityTracker.navPoints(r));
 			j.close();
 		}
 		j.closeArray();

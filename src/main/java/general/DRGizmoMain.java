@@ -21,7 +21,7 @@ public class DRGizmoMain implements TopLevelWindowListener, GUIInitializedListen
 	/** The original work had a Hardcoded Version number and Developer flags
 	 *  I've kept them in place only because it's easier to maintain and I may one day want to do some more test features also.
 	 */
-	public static final double VERSION = 2.0;
+	public static final double VERSION = 2.07;
 
 	private static final Pattern LOGGED_IN_TITLE = Pattern.compile("^Puzzle Pirates - ([\\w-]+) on the (\\w+) ocean$");
 

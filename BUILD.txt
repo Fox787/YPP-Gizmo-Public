@@ -10,7 +10,7 @@ Windows (PowerShell)
 or, if your JDK is somewhere else:
     powershell -ExecutionPolicy Bypass -File build.ps1 -Jdk "C:\path\to\jdk"
 
-The result is dist\Gizmo.jar.
+The results are dist\Gizmo.jar and dist\extra.txt.
 For an existing installation whose runtime package is gizmobeta, preserve its settings and
 saved reports with: powershell -ExecutionPolicy Bypass -File build.ps1 -PackageRoot gizmobeta
 
@@ -26,28 +26,41 @@ Installing
 For updates, use the guarded installer after closing that client:
     powershell -ExecutionPolicy Bypass -File install.ps1 -AppDirectory "C:\path\to\Puzzle Pirates\app"
 It reads the installed jar's package and builds with that same package, rejects mismatched
-jars, and backs up both jars and the Java preferences before replacing anything. It only
+jars, and backs up the jars, extra.txt and Java preferences before replacing anything. It only
 updates the specified client. Use -SkipBuild to install an already-built, matching dist jar.
 Changing PackageRoot changes the Java preferences store and serialized report class names;
 never choose a package for an existing installation without inspecting its installed jar.
 
 1. Close Puzzle Pirates. (Replacing the jar while the game runs breaks it until a restart.)
-2. Copy dist\Gizmo.jar into the game's app folder, replacing the previous Gizmo.jar.
+2. Copy dist\Gizmo.jar and dist\extra.txt into the game's app folder.
    The standard Windows location is:
        %LOCALAPPDATA%\Puzzle Pirates\app\
-3. In that folder, use a single Gizmo agent entry in extra.txt:
-       -javaagent:Gizmo.jar
-4. Start the game. The Gizmo window opens once you are logged in.
+3. Start Puzzle Pirates using its normal launcher. The updater runs normally, then starts
+   the game with Gizmo. The Gizmo window opens once you are logged in.
 
-Test clients without java.instrument
------------------------------------
-Some bundled runtimes omit java.instrument and cannot load -javaagent. The build also
-produces GizmoClientLauncher.jar. Put it beside Gizmo.jar in the game's app folder and
-launch it using that installation's runtime\bin\javaw.exe -jar app\GizmoClientLauncher.jar.
-It starts Gizmo and the game together using the existing runtime and the Windows settings
-from getdown.txt. No agent entry is needed. Other extra.txt JVM options are preserved.
-This alternate launcher does not run the game updater: use the original game launcher
-for updates, close that client, then start GizmoClientLauncher.jar again.
+The supplied extra.txt contains these three lines:
+    --add-modules=ALL-DEFAULT
+    --module-path=%APPDIR%/Gizmo.jar
+    --module=ypp.gizmo
+They select the launcher embedded in Gizmo.jar as a Java automatic module. Getdown still
+chooses the updated game jars, main class, arguments, JVM options and native library paths.
+No game code, getdown.txt, or runtime is changed. No separate launcher jar, Java installation
+or java.instrument module is needed. This uses the current YPP Getdown launcher and Java 16+.
+ALL-DEFAULT keeps the normal classpath launch's Java modules available to the game,
+including jdk.unsupported (sun.misc.SignalHandler), java.sql and java.transaction.xa.
+If you have other settings in extra.txt, keep them ABOVE these three lines and remove the old
+-javaagent:Gizmo.jar entry. The guarded installer does this automatically. After migrating,
+GizmoClientLauncher.jar can be removed. Legacy agent support remains in Gizmo.jar for older
+launch setups whose Java includes java.instrument; do not combine the two launch methods.
+
+Launcher regression check
+-------------------------
+After building, run this with a JDK, an unmodified YPP runtime without java.instrument,
+and the installed YPP updater jar (none of those supplied files are changed):
+    python src/test/launcher_integration.py --jdk "C:\path\to\jdk" --runtime "C:\path\to\Puzzle Pirates\runtime" --getdown "C:\path\to\Puzzle Pirates\app\getdown-dop.jar"
+It serves two versions of a small test game locally, uses the real updater to download
+the newer one, and checks Gizmo starts before the game with the original arguments,
+JVM options, native path and code-cache classpath. It also checks a second launch.
 
 Settings
 --------
@@ -150,31 +163,71 @@ profiles expose every scoring group, even when copied from a Den or Lair profile
 sounds use the same compact subsection headings without extra foldouts.
 - Measured station visits shorter than two seconds are excluded from scoring and copied scans.
   Exactly two seconds qualifies. Unmeasured visits remain eligible; raw run logs retain the data.
+- Each forest round refreshes other pirates' station observations, including unchanged symbols.
+  Late starts use the observed entry time instead of discarding the whole Nav/Forage split.
+  Scene-reading failures and ambiguous unknown symbols produce one Output warning after the
+  round ends, even without auto scan or Debug. Scene discovery retries during the round.
+  Saved duty reports include station_activity (raw codes and observation times), scene_reads
+  (failures and recovery), and timing_issue on rows whose split could not be measured.
+  Unknown symbols bounded by the same station can be bridged; ambiguous switches and scene
+  gaps over two seconds retain unknown rates rather than inventing a split.
+- For scene-timed stations, a switch ends the old station at its last confirmed observation
+  and starts the new one at its first observation; the intervening window is uncounted.
+  Waiting rolls into the old station only if that station resumes or no other station is
+  joined before the period ends. Scene switch times are not shifted to compensate for lag.
 
-Woodhallow also shows the forest round, then a Baron timer without champion names.
+Woodhallow also shows the forest round, then a Baron timer with the current champion beside it.
+The forest label reads Fray N. The Scan row has a separate R1/R2/etc. label during
+forest frays and stations, switching to TH 1/TH 2/etc. for Baron bouts. The round label
+stays separate from coloured rumble shorthand so its HTML renders normally.
+The large top countdown omits Forage/Haul activity labels while keeping Fray N above the tabs.
+Baron timers omit the tilde and show only the current champion, without the hauling-name list.
+Estimated starts remain marked in the saved bout data. When rumble group labels cannot all fit,
+larger rectangles get priority over thin strips; highlighted endpoints break equal-height ties.
+Label spacing uses the digits' actual height, so every sufficiently thick rectangle can show its
+group count and drop-off number when they fit, including adjacent rectangles of the same thickness.
 The timer is leftmost in both timer positions so it remains visible in narrow windows.
 Elapsed fight time runs for every Baron champion, including while you are hauling. It starts
 from the champion's chat announcement and resets for the next bout. The first bout uses an
-estimated start (marked ~) unless your own puzzle log supplies its actual start.
+estimated start unless your own puzzle log supplies its actual start; the saved data identifies the source.
 Between Baron bouts, Next bout counts down an estimated 24 seconds, measured from the result
 to the next champion announcement in Ice logs. The announcement starts the next bout.
 Den Treasure Haul scans score one point per chest and include score/min. Each scan also
 checks Puzzle Practice's separate TH dire-chest and score records, for crews of 1–12 and
 individual pirates. Options > Voyage records includes all 24 crew slots and both individual
-slots even before they have a published benchmark. Crew size counts every pirate on the DR;
+slots even before they have a published benchmark. Crew size is fixed by the run's first
+"N o' M still standin'!" message, including champions who never haul. Without that count
+only individual claims qualify.
 TH claims list the haulers with their own contributions. Existing benchmarks alert live;
 empty slots retain the best result until the run ends, following the other DR record alerts.
 Your own haul time comes from puzzle entry/exit logs. Other pirates use the same scene polling as Dnav/forage:
 TH (activity 51), rumbling (42), foraging (56), and waiting are timed separately, including during a bout.
-Only observed hauling counts towards TH minutes. Missing scene coverage leaves the rate
-unknown. The timer area lists the current states. Run files save champions, bout times and
+Scene-based TH minutes include polling pauses up to five seconds when the same known
+activity is observed on both sides. Longer pauses, activity changes across a pause over
+two seconds, and missing opening or ending coverage leave the rate unknown. The raw
+timeline retains these pauses. Run files save champions, bout times and
 the activity timeline, with time_source set to scene_activity for scene-timed TH rows.
-Unrecognised scene values appear as Activity <number> instead of Waiting. Every timeline
+Unrecognised scene values remain unknown instead of Waiting in the saved timeline. Every timeline
 visit saves its raw activity_code and timestamps, with separate visits when the number changes.
-Unknown activity intervals leave scene-based TH rates unknown until their meaning is mapped.
+Unknown activity intervals are excluded from scene-based TH minutes; observed hauling still supplies the rate.
 During Baron hauling, auto scan checks for the TH duty report every 100 ms and keeps its latest
 displayed rows. The final report is processed as soon as the Baron sends the crew away, even if
 the report was dismissed in the meantime. TH has no lair-style three-second fallback delay.
+Scene observations are buffered before the drums-open chat reaches the log, preserving the
+opening despite independent chat polling. The opening coverage check allows one 250 ms poll
+beyond its two-second tolerance; longer gaps still leave rates unknown.
+The Averages button uses total timed score divided by total station minutes at Woodhallow,
+including the same Dnav point estimates/floors as scans. Untimed reports do not contribute
+to the numerator or minutes; a pirate with no timed reports shows "-". Other voyages keep
+their per-report averages.
+Completed Baron stages are saved independently of scans to <ocean>/baron_bouts_<pirate>.jsonl
+and included in the TH report's baron_bouts. Each stage records its champion, timestamps,
+seconds, crew size, difficulty, outcome (won/lost/unknown), and start source. An estimated
+opening remains marked; missing crew evidence leaves difficulty null. Starting difficulty
+is max(1, 7 - crew size), then increases by one each stage. Reopening Gizmo does not append
+the same completed stage twice.
+Booty cargo and pending run links are bounded by this client's vessel boarding time as well
+as the previous division, so earlier ships' cargo cannot hide missing chests in the prompt.
 
 Options > Timers & sounds has separate den, vampire lair and CI warning switches. Warnings
 use 30 seconds before the forage/haul deadline, including the vampire scene's live haul timer.

@@ -30,6 +30,16 @@ YPP-Gizmo is a data extraction and analysis tool built with Java. It demonstrate
   - Component-based architecture
   - Reflection and introspection
   - Agent-based instrumentation
+
+## Installing
+
+Copy the built `Gizmo.jar` and `extra.txt` into Puzzle Pirates' `app` folder, then use the
+normal Puzzle Pirates launcher. YPP updates normally before starting the game with Gizmo.
+The bundled YPP Java runtime works as supplied; no game code or runtime edits are needed.
+
+For an existing installation, close that client and use `install.ps1 -AppDirectory
+"C:\path\to\Puzzle Pirates\app"` to preserve its package, preferences and other `extra.txt`
+options. Build and installation details are in [BUILD.txt](BUILD.txt).
 ---
  
 ## Technical Highlights

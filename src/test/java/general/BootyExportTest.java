@@ -21,6 +21,48 @@ class BootyExportTest {
 	@TempDir Path folder;
 
 	@Test
+	void boardingBoundsTheDivisionSoEarlierShipsCannotHideMissingChests() throws Exception {
+		Path gameLog = Files.writeString(folder.resolve("yohoho.log"), """
+				2026/12/20 19:06:59:535 INFO Configuring client [ocean=emerald
+				2026/12/20 19:07:00:000 INFO Client object Jice$ (
+				2026/12/20 19:07:38:655 INFO Vessel change [ovid=-1, nvid=6673462]
+				""");
+		GameLog.Info game = new GameLog.Tail().poll(gameLog);
+		assertEquals(LocalDateTime.of(2026, 12, 20, 19, 7, 38, 655_000_000), game.vesselBoardedAt);
+		Path chat = Files.writeString(folder.resolve("chat.txt"), """
+				====== 2026/12/20 ======
+				[00:52:21] The crew opens 2513 chests and finds 569 items and 529,282 pieces of eight.
+				[01:53:23] Hark the dread howlin'! 'Tis Woodhallow Isle, realm o' the wolf-folk!
+				[02:49:37] Ye have taken aboard 747 wolf boxes!
+				[02:49:37] Ye have taken aboard 398 lunar lockers!
+				[02:49:37] Ye have taken aboard 213 dire chests!
+				[02:57:48] Hark the dread howlin'! 'Tis Woodhallow Isle, realm o' the wolf-folk!
+				[03:59:53] Ye have taken aboard 695 wolf boxes!
+				[03:59:53] Ye have taken aboard 393 lunar lockers!
+				[03:59:53] Ye have taken aboard 232 dire chests!
+				[19:11:49] Hark the dread howlin'! 'Tis Woodhallow Isle, realm o' the wolf-folk!
+				[20:05:02] Ye have taken aboard 635 wolf boxes!
+				[20:05:02] Ye have taken aboard 366 lunar lockers!
+				[20:05:02] Ye have taken aboard 151 dire chests!
+				[20:05:14] The crew opens 1983 chests and finds 365 items and 419,140 pieces of eight.
+				""");
+		ChatLog.Segment segment = ChatLog.latestBooty(List.of(chat), game.vesselBoardedAt);
+		assertEquals(1, segment.runs.size());
+		assertEquals(1152, segment.takenAboard.values().stream().mapToInt(Integer::intValue).sum());
+		BootyExporter.ChestGap gap = BootyExporter.chestGap(segment);
+		assertNotNull(gap);
+		assertEquals(831, gap.missing());
+		assertArrayEquals(new int[]{116, 232, 483}, gap.additionalFromTotals(new int[]{267, 598, 1118}));
+		// A later restart/boarding cannot truncate an older division being rescanned.
+		assertEquals(3830, ChatLog.latestBooty(List.of(chat), segment.openedAt.plusMinutes(1))
+				.takenAboard.values().stream().mapToInt(Integer::intValue).sum());
+		Path oldRun = folder.resolve("old.jsonl"), currentRun = folder.resolve("current.jsonl");
+		Files.writeString(oldRun, "{\"ended_at\":\"2026-12-20T03:59:51\"}");
+		Files.writeString(currentRun, "{\"ended_at\":\"2026-12-20T20:04:59\"}");
+		assertEquals(List.of(currentRun), RunLog.forDivision(List.of(oldRun, currentRun), segment));
+	}
+
+	@Test
 	void exportsFullHoldLossesSeparatelyFromCollectedChests() throws Exception {
 		Path log = Files.writeString(folder.resolve("chat.txt"), """
 				====== 2026/11/16 ======

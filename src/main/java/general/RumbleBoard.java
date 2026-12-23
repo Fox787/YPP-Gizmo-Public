@@ -153,6 +153,15 @@ public final class RumbleBoard extends JComponent {
 				+ shorthand(minute, maxDamage) + ")</html>";
 	}
 
+	/**
+	 * The same, on two fixed lines (insta groups over the range) for the narrow Scan row. Letting Swing wrap the
+	 * one-line version flickers: the label shows one line for a moment each time it is re-laid out.
+	 */
+	public static String instaShorthandStacked(int minute, boolean maxDamage) {
+		return "<html><font color=#ffffff>(" + instaGroups(minute, WHITE_INSTA_ROWS) + ")</font><br>("
+				+ shorthand(minute, maxDamage) + ")</html>";
+	}
+
 	/** Rows sent by charging this many groups (the nearest smaller listed count if not listed). */
 	private static int rowsFor(Map<Integer, int[]> row, int groups) {
 		Map.Entry<Integer, int[]> e = ((TreeMap<Integer, int[]>) row).floorEntry(groups);
@@ -233,20 +242,23 @@ public final class RumbleBoard extends JComponent {
 		g.setStroke(new BasicStroke(1f));
 		g.setFont(drop);
 		g.setColor(Color.BLACK);
+		// Digits are shorter than the font's full line box, so adjacent thick bands
+		// can each carry a number without reserving unused ascent/descent space.
+		int dropH = digitHeight(drop, g);
 		for (Band band : bands) {
-			if (band.height() >= dropMetrics.getHeight() + 2)
+			if (band.height() >= dropH + 2)
 				g.drawString(String.valueOf(band.data[0]), left + 4,
 						band.centre() + (dropMetrics.getAscent() - dropMetrics.getDescent()) / 2);
 		}
-		// Label the highlighted window's endpoints first, then fit the other counts without overlap.
+		// Label the largest rectangles first; highlighted endpoints break equal-height ties.
 		List<Band> highlighted = bands.stream().filter(b -> inWindow(b.data[1], maxDamage)).toList();
 		List<Band> candidates = new ArrayList<>(bands);
-		candidates.sort(Comparator.comparingInt((Band b) -> highlighted.isEmpty() ? 1
+		candidates.sort(Comparator.comparingInt(Band::height).reversed().thenComparingInt(b -> highlighted.isEmpty() ? 1
 				: b == highlighted.get(0) || b == highlighted.get(highlighted.size() - 1) ? 0
-				: highlighted.contains(b) ? 1 : 2).thenComparing(Comparator.comparingInt(Band::height).reversed()));
+				: highlighted.contains(b) ? 1 : 2));
 		List<Integer> labelCentres = new ArrayList<>();
 		g.setFont(groups);
-		int labelH = groupMetrics.getHeight();
+		int labelH = digitHeight(groups, g);
 		for (Band band : candidates) {
 			int centre = Math.max(labelH / 2, Math.min(hgt - (labelH + 1) / 2, band.centre()));
 			if (band.height() <= 0 || hgt < labelH
@@ -259,5 +271,10 @@ public final class RumbleBoard extends JComponent {
 			g.drawLine(left - 4, band.centre(), left - 2, band.centre());
 		}
 		g.dispose();
+	}
+
+	private static int digitHeight(Font font, Graphics2D graphics) {
+		return Math.max(1, (int) Math.ceil(font.createGlyphVector(graphics.getFontRenderContext(), "0123456789")
+				.getVisualBounds().getHeight()));
 	}
 }

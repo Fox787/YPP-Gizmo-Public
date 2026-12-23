@@ -27,6 +27,8 @@ public final class GameLog {
 		public String vesselName;
 		/** Times this log shows the player boarding a vessel (from land or from another vessel). */
 		public int boardings;
+		/** Latest boarding from land or another ship, when the log supplies its timestamp. */
+		public java.time.LocalDateTime vesselBoardedAt;
 	}
 
 	// "Client object Ozpin (o:..."; since 2026/11/18 the client writes "Ozpin$ (o:...", so allow marks after the name.
@@ -216,6 +218,7 @@ public final class GameLog {
 		copy.vesselId = info.vesselId;
 		copy.vesselName = info.vesselName;
 		copy.boardings = info.boardings;
+		copy.vesselBoardedAt = info.vesselBoardedAt;
 		return copy;
 	}
 
@@ -243,7 +246,15 @@ public final class GameLog {
 		else if ((m = VESSEL_CHANGE.matcher(line)).find()) {
 			long id = Long.parseLong(m.group(2));
 			if (id > 0) info.vesselId = id;
-			if (id > 0 && id != Long.parseLong(m.group(1))) info.boardings++;
+			if (id > 0 && id != Long.parseLong(m.group(1))) {
+				info.boardings++;
+				try {
+					info.vesselBoardedAt = java.time.LocalDateTime.parse(line.substring(0, 23),
+							java.time.format.DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm:ss:SSS"));
+				} catch (java.time.format.DateTimeParseException | IndexOutOfBoundsException ignored) {
+					info.vesselBoardedAt = null;
+				}
+			}
 		} else if (line.contains("vessel=") && (m = VESSEL_NAME.matcher(line)).find()) {
 			names.put(Long.parseLong(m.group(2)), m.group(1).trim());
 		}

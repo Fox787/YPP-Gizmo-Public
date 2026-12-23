@@ -28,7 +28,7 @@ final class WoodhallowTools {
 	// Cursed Isles forage timer (Thalassa's), merc plank warning (PP_Timer's), and the rumble minute warning.
 	private final JCheckBox checkBoxPlankSound, checkBoxRumbleSound, checkBoxPurserSound;
 	private final PurserCheck purserCheck = new PurserCheck();
-	// The row next to the Scan button: the running timer on the left, the shorthand (or wolves left) on the right.
+	// The Scan row: Scan, the round beside it, then the timer and shorthand on the right.
 	private final JCheckBox checkBoxExtendedDnav;
 	/** Where the timers go: TIMERS_TOP, TIMERS_BOTTOM or TIMERS_BOTH (pref "timerplace", top by default). */
 	private final JComboBox<String> comboTimerPlace;
@@ -112,7 +112,7 @@ final class WoodhallowTools {
 		baronStatus.setBorder(BorderFactory.createEmptyBorder(3, 6, 3, 6));
 		baronStatus.setVisible(false);
 		HoverText.set(baronStatus, "Baron bouts after the six forest cycles. Next bout is estimated 24 seconds after the result. "
-				+ "Elapsed fight time runs for every champion, even while you haul. A ~ marks an estimated first-bout start. "
+				+ "Elapsed fight time runs for every champion, even while you haul. The first-bout start may be estimated. "
 				+ "TH time measures hauling activity only. Rumbling and waiting are timed separately from scene symbols.");
 		baronActivities.setEditable(false);
 		baronActivities.setOpaque(false);
@@ -201,8 +201,14 @@ final class WoodhallowTools {
 		((JComponent) row).revalidate();
 	}
 
-	/** After the Scan button: the Den round ("R5"), then on the right the timer and its shorthand. */
+	/**
+	 * After the Scan button: the Den round ("R5") or Baron bout ("TH 2"), then on the right the timer and its
+	 * shorthand. The row is always two text lines tall, so the Den's stacked shorthand (insta groups over the
+	 * range) never grows the row and makes the window above it jump.
+	 */
 	void addToScanRow(JPanel row) {
+		int tall = 2 * scanShorthand.getFontMetrics(scanFont).getHeight() + 2;
+		row.add(Box.createRigidArea(new Dimension(0, tall)));
 		row.add(Box.createHorizontalStrut(6));
 		row.add(scanRound);
 		row.add(Box.createHorizontalStrut(10));   // keeps "R2" and "4:41" apart in a narrow window
@@ -220,7 +226,7 @@ final class WoodhallowTools {
 		if (!baron.active()) return stationClock.inDen() ? frayLabel(denRound(now)) : "";
 		int bout = baron.boutNumber();
 		long next = baron.nextAt();
-		if (next > 0) return "Baron round " + bout + " done · Next bout ~" + clock(Math.max(0, next - now + 999) / 1000);
+		if (next > 0) return "Baron round " + bout + " done · Next bout " + clock(Math.max(0, next - now + 999) / 1000);
 		BaronClock.BoutTimer timer = baron.boutTimer(now);
 		if (timer == null) return "Baron round " + bout + " · Starting";
 		if (timer.finished()) return "Baron round " + bout + " done · " + boutTime(timer);
@@ -240,7 +246,7 @@ final class WoodhallowTools {
 	static String baronRoundLabel(int bout) { return "TH " + Math.max(1, bout); }
 
 	private static String boutTime(BaronClock.BoutTimer timer) {
-		return (timer.estimated() ? "~" : "") + clock(timer.elapsed() / 1000);
+		return clock(timer.elapsed() / 1000);
 	}
 
 	/**
@@ -261,10 +267,10 @@ final class WoodhallowTools {
 		} else if (stationClock.baron().active()) {
 			long next = stationClock.baron().nextAt();
 			BaronClock.BoutTimer boutTimer = stationClock.baron().boutTimer(now);
-			left = next > 0 ? "Next ~" + clock(Math.max(0, next - now + 999) / 1000)
+			left = next > 0 ? "Next " + clock(Math.max(0, next - now + 999) / 1000)
 					: boutTimer == null ? "Starting" : boutTime(boutTimer);
 			leftTip = baronStatus.getToolTipText();
-			rightTip = baronActivities.getText();
+			rightTip = stationClock.baron().champion().isBlank() ? null : "Fighting: " + stationClock.baron().champion();
 		} else if (elapsed >= 0) {
 			leftTip = labelRumble.getToolTipText();
 			long s = elapsed / 1000;
@@ -275,7 +281,7 @@ final class WoodhallowTools {
 				int minute = (int) (elapsed / 60_000);
 				boolean maxDamage = stationClock.inDen() && stationClock.elitesLeft() == 0;
 				// Woodhallow: the groups for an insta on a white name, then the range; elsewhere the range.
-				right = stationClock.inDen() ? RumbleBoard.instaShorthand(minute, maxDamage)
+				right = stationClock.inDen() ? RumbleBoard.instaShorthandStacked(minute, maxDamage)
 						: "(" + RumbleBoard.shorthand(minute, maxDamage) + ")";
 			}
 		} else if (forageLeft >= 0) {
@@ -761,7 +767,7 @@ final class WoodhallowTools {
 		unknown.forEach((code, names) -> activityLines.add("Activity " + code + ": " + String.join(", ", names)));
 		String activityText = String.join("\n", activityLines);
 		if (!activityText.equals(baronActivities.getText())) baronActivities.setText(activityText);
-		baronActivities.setVisible(stationClock.baron().active() && timersTop() && !activityText.isEmpty());
+		baronActivities.setVisible(false);
 		CiSwordfight sword = rumbleClock.ciSwordfight();
 		boolean ci = RecordChecker.CI.equals(selectedActivity);
 		if (sword.round() != homunculiRound) { homunculiRound = sword.round(); homunculi.reset(); }
@@ -853,9 +859,9 @@ final class WoodhallowTools {
 		BaronClock baron = stationClock.baron();
 		long next = baron.nextAt();
 		BaronClock.BoutTimer timer = baron.boutTimer(now);
-		labelForage.setText(next > 0 ? "Next ~" + clock(Math.max(0, next - now + 999) / 1000)
+		labelForage.setText(next > 0 ? "Next " + clock(Math.max(0, next - now + 999) / 1000)
 				: timer == null ? "Starting" : boutTime(timer));
-		labelForageDetail.setText(" ");
+		labelForageDetail.setText(baron.champion().isBlank() ? " " : baron.champion());
 		labelForage.setForeground(labelWolvesLeftColor);
 		labelForageDetail.setForeground(shorthandColor);
 		labelForageDetail.setHorizontalAlignment(SwingConstants.RIGHT);
@@ -916,7 +922,7 @@ final class WoodhallowTools {
 			red = true;
 		} else {
 			time = clock((forageLeft + 999) / 1000);
-			detail = lairRound ? LAIR_ROUND_LABEL : FORAGE_LABEL;
+			detail = " ";
 			tip = lairRound ? "Time left in the carpentry/treasure haul round; red in the last 15 seconds"
 					: stationClock.inDen() ? "Time left on Woodhallow stations; red in the last 30 seconds"
 					: "Time left to forage; red in the last 30 seconds";

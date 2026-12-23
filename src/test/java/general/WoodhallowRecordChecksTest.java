@@ -41,16 +41,58 @@ class WoodhallowRecordChecksTest {
         return report;
     }
 
+    private static ChatLog.Run entry(int crew) {
+        ChatLog.Run entry = new ChatLog.Run();
+        entry.voyage = "woodhallow";
+        entry.arrivedAt = java.time.LocalDateTime.of(2026, 12, 19, 1, 56, 9);
+        entry.observe(crew + " o' " + crew + " still standin'! Plunder the lair!", 100);
+        return entry;
+    }
+
+    @Test void championAbsentFromEveryReportRowStillCountsTowardsTheCrew() throws Exception {
+        VoyageRecords records = records(false);
+        var alerts = new RunRecordAlerts(records, new RunRecordAlerts.Run("woodhallow", "emerald", 100));
+        var report = new DRGroupData(); report.setActivity(RecordChecker.DEN);
+        report.put(RecordChecker.HAUL, "Cithara", "Frenetic", new int[]{0, 6, 3}, 9);
+        report.put(RecordChecker.HAUL, "Xioch", "Frenetic", new int[]{0, 4, 3}, 7);
+        report.put(RecordChecker.HAUL, "Jice", "Frenetic", new int[]{0, 3, 3}, 6);
+        WoodhallowRecordChecks.haul(report, alerts, "2026-12-19T02:46:16", entry(4));
+        alerts.finish();
+        var crewClaims = VoyageRecords.parse(records.claimData()).stream().filter(r -> r.crewSize > 0).toList();
+        assertEquals(2, crewClaims.size());
+        for (var claim : crewClaims) {
+            assertEquals(4, claim.crewSize);
+            assertEquals(List.of("Cithara", "Xioch", "Jice"), claim.pirates);
+        }
+        var chests = crewClaims.stream().filter(r -> r.kind.equals(VoyageRecords.TH_CHESTS)).findFirst().orElseThrow();
+        var score = crewClaims.stream().filter(r -> r.kind.equals(VoyageRecords.TH_SCORE)).findFirst().orElseThrow();
+        assertEquals(9, chests.value);
+        assertEquals(List.of(3, 3, 3), chests.pirateScores);
+        assertEquals(22, score.value);
+        assertEquals(List.of(9, 7, 6), score.pirateScores);
+    }
+
+    @Test void missingOrContradictoryCrewEvidenceOnlyAllowsIndividualClaims() throws Exception {
+        VoyageRecords records = records(false);
+        var alerts = new RunRecordAlerts(records, new RunRecordAlerts.Run("woodhallow", "emerald", 100));
+        for (ChatLog.Run entry : new ChatLog.Run[]{null, entry(0), entry(1), entry(13)})
+            WoodhallowRecordChecks.haul(report(4, 3, 2, 9), alerts, "2026-12-19T02:46:16", entry);
+        alerts.finish();
+        var claims = VoyageRecords.parse(records.claimData());
+        assertEquals(2, claims.size());
+        assertTrue(claims.stream().allMatch(r -> r.crewSize == 0));
+    }
+
     @Test void haulAlertsUseExportedScoreAndListOnlyHaulersIncludingDeferredSnapshots() throws Exception {
         for (boolean established : List.of(false, true)) {
             Files.deleteIfExists(folder.resolve("record_claims.jsonl"));
             VoyageRecords records = records(established);
             RunRecordAlerts alerts = new RunRecordAlerts(records, new RunRecordAlerts.Run("woodhallow", "emerald", 100));
             // Deliberately differs from weighted loot and token sum: exported score is authoritative.
-            var lines = WoodhallowRecordChecks.haul(report(4, 3, 2, 15), alerts, "2026-12-17T12:00");
+            var lines = WoodhallowRecordChecks.haul(report(4, 3, 2, 15), alerts, "2026-12-17T12:00", entry(2));
             assertEquals(established ? 4 : 0, lines.stream().filter(s -> !s.isEmpty()).count());
             if (!established) assertNull(records.claimData());
-            WoodhallowRecordChecks.haul(report(1, 0, 4, 5), alerts, "2026-12-17T12:01");
+            WoodhallowRecordChecks.haul(report(1, 0, 4, 5), alerts, "2026-12-17T12:01", entry(2));
             alerts.end(1000);
             assertFalse(alerts.ready(5999));
             assertTrue(alerts.ready(6000));
@@ -69,7 +111,7 @@ class WoodhallowRecordChecksTest {
                 }
             }
             assertTrue(alerts.finish().isEmpty());
-            assertTrue(WoodhallowRecordChecks.haul(report(4, 3, 2, 15), alerts, "2026-12-17T12:00").stream().allMatch(String::isEmpty));
+            assertTrue(WoodhallowRecordChecks.haul(report(4, 3, 2, 15), alerts, "2026-12-17T12:00", entry(2)).stream().allMatch(String::isEmpty));
         }
     }
 
@@ -78,9 +120,9 @@ class WoodhallowRecordChecksTest {
         var alerts = new RunRecordAlerts(records, new RunRecordAlerts.Run("woodhallow", "emerald", 100));
         DRGroupData report = report(4, 3, 2, 9);
         report.setActivity(null);
-        assertTrue(WoodhallowRecordChecks.haul(report, alerts, "2026-12-17T12:00").isEmpty());
+        assertTrue(WoodhallowRecordChecks.haul(report, alerts, "2026-12-17T12:00", entry(2)).isEmpty());
         report.setActivity(RecordChecker.LAIR);
-        assertTrue(WoodhallowRecordChecks.haul(report, alerts, "2026-12-17T12:00").isEmpty());
+        assertTrue(WoodhallowRecordChecks.haul(report, alerts, "2026-12-17T12:00", entry(2)).isEmpty());
         assertNull(records.claimData());
     }
 
@@ -89,10 +131,10 @@ class WoodhallowRecordChecksTest {
         var alerts = new RunRecordAlerts(records, new RunRecordAlerts.Run("woodhallow", "emerald", 100));
         DRGroupData report = report(4, 3, 2, 9);
         for (int i = 0; i < 11; i++) report.put("Rumble", "Extra" + i, "Fine", null, 0);
-        WoodhallowRecordChecks.haul(report, alerts, "2026-12-17T12:00");
+        WoodhallowRecordChecks.haul(report, alerts, "2026-12-17T12:00", entry(2));
         report = report(4, 3, 2, 9);
         report.put(RecordChecker.HAUL, "Invalid", "Fine", new int[]{1, 2}, 3);
-        WoodhallowRecordChecks.haul(report, alerts, "2026-12-17T12:01");
+        WoodhallowRecordChecks.haul(report, alerts, "2026-12-17T12:01", entry(2));
         alerts.finish();
         assertTrue(VoyageRecords.parse(records.claimData()).stream().allMatch(r -> r.crewSize == 0));
     }
@@ -140,6 +182,9 @@ class WoodhallowRecordChecksTest {
                 DRGizmoGUI gui = fixture.open();
                 field(gui, "comboBoxScanOcean", JComboBox.class).setSelectedItem("Emerald");
                 JTextArea output = field(gui, "textAreaOutput", JTextArea.class);
+                StationClock clock = field(gui, "stationClock", StationClock.class);
+                clock.message(StationClock.ARRIVAL, System.currentTimeMillis() - 60_000);
+                clock.message("2 o' 2 still standin'! Plunder the lair!", System.currentTimeMillis() - 50_000);
                 invoke(gui, "checkDrRecords", DRGroupData.class, report(4, 3, 2, 9));
                 assertTrue(output.getText().contains("best score in one TH DR: 9 (beats 1)"), output.getText());
                 assertFalse(output.getText().contains("best forage score"));
@@ -162,6 +207,7 @@ class WoodhallowRecordChecksTest {
                 StationClock clock = field(gui, "stationClock", StationClock.class);
                 long now = System.currentTimeMillis();
                 clock.message(StationClock.ARRIVAL, now - 60_000);
+                clock.message("2 o' 2 still standin'! Plunder the lair!", now - 55_000);
                 clock.message(BaronClockTest.OPEN, now - 50_000);
                 VoyageRecords records = field(gui, "voyageRecords", VoyageRecords.class);
                 invoke(gui, "checkDrRecords", DRGroupData.class, report(4, 3, 2, 9));
@@ -172,6 +218,38 @@ class WoodhallowRecordChecksTest {
                 String before = field(gui, "textAreaOutput", JTextArea.class).getText();
                 invoke(gui, "checkDrRecords", DRGroupData.class, report(4, 3, 2, 9));
                 assertEquals(before, field(gui, "textAreaOutput", JTextArea.class).getText());
+            });
+        }
+    }
+
+    @Test void normalScanUsesChatCrewWhenTheChampionNeverHauled() throws Exception {
+        records(false);
+        try (GuiTestFixture fixture = new GuiTestFixture(folder)) {
+            fixture.prefs.putBoolean("autocopy", false);
+            fixture.prefs.putBoolean("autoscan", false);
+            fixture.prefs.putBoolean("brokenrecordalert", true);
+            SwingUtilities.invokeAndWait(() -> {
+                DRGizmoGUI gui = fixture.open();
+                field(gui, "comboBoxScanOcean", JComboBox.class).setSelectedItem("Emerald");
+                StationClock clock = field(gui, "stationClock", StationClock.class);
+                long now = System.currentTimeMillis();
+                clock.message(StationClock.ARRIVAL, now - 600_000);
+                clock.message("Game over.  Winners: Cithara, Xioch, Jice, Kriosx.", now - 400_000);
+                clock.message("4 o' 4 still standin'! Plunder the lair!", now - 399_000);
+                clock.message(BaronClockTest.OPEN, now - 102_000);
+                clock.message("The Grizzled Baron has beaten Kriosx!", now - 7000);
+                clock.message(BaronClockTest.END, now - 1000);
+                var report = new DRGroupData(); report.setActivity(RecordChecker.DEN);
+                report.put(RecordChecker.HAUL, "Cithara", "Frenetic", new int[]{0, 6, 3}, 9);
+                report.put(RecordChecker.HAUL, "Xioch", "Frenetic", new int[]{0, 4, 3}, 7);
+                report.put(RecordChecker.HAUL, "Jice", "Frenetic", new int[]{0, 3, 3}, 6);
+                invoke(gui, "checkDrRecords", DRGroupData.class, report);
+                invoke(gui, "finishRunRecords", long.class, now + 6000);
+                var records = field(gui, "voyageRecords", VoyageRecords.class);
+                var claims = VoyageRecords.parse(records.claimData());
+                assertEquals(2, claims.stream().filter(r -> r.crewSize == 4).count());
+                assertTrue(claims.stream().noneMatch(r -> r.crewSize == 3));
+                assertTrue(claims.stream().filter(r -> r.crewSize > 0).allMatch(r -> r.pirates.size() == 3));
             });
         }
     }

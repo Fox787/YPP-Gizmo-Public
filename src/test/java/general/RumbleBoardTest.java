@@ -10,6 +10,43 @@ import static org.junit.jupiter.api.Assertions.*;
 class RumbleBoardTest {
 
 	@Test
+	void everyThickBandGetsNumbersWhenTheDigitsFit() throws Exception {
+		SwingUtilities.invokeAndWait(() -> {
+			RumbleBoard board = new RumbleBoard();
+			board.setFont(new Font(Font.DIALOG, Font.PLAIN, 12));
+			board.setMinute(2);
+			board.setWerewolfFight(true, true);
+			board.setSize(280, 114);
+			BufferedImage image = render(board);
+			int left = board.getFontMetrics(new Font(Font.DIALOG, Font.BOLD, 11)).stringWidth("18") + 9;
+			// All two- and three-row bands have room, including adjacent equal-height bands.
+			for (int centre : new int[]{7, 18, 29, 43, 57, 71, 90, 101})
+				assertNotEquals(new Color(0x2b2b2b).getRGB(), image.getRGB(left - 3, centre), "missing group label at " + centre);
+			boolean dropOffVisible = false;
+			for (int x = left + 5; x < left + 18; x++) for (int y = 3; y < 11; y++)
+				if (image.getRGB(x, y) == Color.BLACK.getRGB()) dropOffVisible = true;
+			assertTrue(dropOffVisible, "the top two-row band also has room for its drop-off number");
+		});
+	}
+
+	@Test
+	void largeBandsKeepTheirLabelsWhenAThinHighlightedEndpointWouldOverlap() throws Exception {
+		SwingUtilities.invokeAndWait(() -> {
+			RumbleBoard board = new RumbleBoard();
+			board.setFont(new Font(Font.DIALOG, Font.PLAIN, 12));
+			board.setMinute(2);
+			board.setWerewolfFight(true, true);
+			board.setSize(280, 114);
+			BufferedImage image = render(board);
+			int tickX = board.getFontMetrics(new Font(Font.DIALOG, Font.BOLD, 11)).stringWidth("18") + 6;
+			// Eight groups has a three-row rectangle centred at 71; the six-group
+			// endpoint is a one-row strip centred at 82. Their labels cannot both fit.
+			assertNotEquals(new Color(0x2b2b2b).getRGB(), image.getRGB(tickX, 71), "label the larger eight-group rectangle");
+			assertEquals(new Color(0x2b2b2b).getRGB(), image.getRGB(tickX, 82), "omit the thin six-group strip instead");
+		});
+	}
+
+	@Test
 	void shortBoardsUseTheAvailableWidthAndExposeEveryBandOnHover() throws Exception {
 		SwingUtilities.invokeAndWait(() -> {
 			for (int width : new int[]{150, 300}) for (int height : new int[]{92, 138, 184}) {

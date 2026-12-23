@@ -24,6 +24,11 @@ final class GuiTestFixture implements AutoCloseable {
         return gui = new DRGizmoGUI(game);
     }
 
+    DRGizmoGUI open(java.util.function.Consumer<String> clipboard) {
+        game = new JFrame();
+        return gui = new DRGizmoGUI(game, clipboard, enabled -> { });
+    }
+
     @Override public void close() throws Exception {
         try {
             SwingUtilities.invokeAndWait(() -> {
