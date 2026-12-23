@@ -135,7 +135,7 @@ final class WoodhallowTools {
 		checkBoxRumbleBoard = option(rumble, prefs, "Rumble board", "rumbleboard", true);
 		HoverText.set(checkBoxRumbleBoard, "Open the Rumble tab automatically during fights to show punch sizes and recommended charge groups.");
 		checkBoxRumbleShorthand = option(rumble, prefs, "Rumble shorthand", "rumbleshorthand", true);
-		HoverText.set(checkBoxRumbleShorthand, "Show the recommended charge-group range beside the rumble timer.\nAt Woodhallow, the white number is the groups needed to insta a white-name werewolf.");
+		HoverText.set(checkBoxRumbleShorthand, "Show the recommended charge-group range beside the rumble timer.\nAt Woodhallow: the yellow range while red werewolves are up, then the white number, the groups needed to insta a white-name werewolf.");
 		checkBoxRumbleSound = option(rumble, prefs, "55s warning", "rumblesound", true);
 		HoverText.set(checkBoxRumbleSound, "Any rumble: a warning sound 5 seconds before each minute, in case you want to save your punch");
 
@@ -201,14 +201,8 @@ final class WoodhallowTools {
 		((JComponent) row).revalidate();
 	}
 
-	/**
-	 * After the Scan button: the Den round ("R5") or Baron bout ("TH 2"), then on the right the timer and its
-	 * shorthand. The row is always two text lines tall, so the Den's stacked shorthand (insta groups over the
-	 * range) never grows the row and makes the window above it jump.
-	 */
+	/** After the Scan button: the Den round ("R5") or Baron bout ("TH 2"), then on the right the timer and its shorthand. */
 	void addToScanRow(JPanel row) {
-		int tall = 2 * scanShorthand.getFontMetrics(scanFont).getHeight() + 2;
-		row.add(Box.createRigidArea(new Dimension(0, tall)));
 		row.add(Box.createHorizontalStrut(6));
 		row.add(scanRound);
 		row.add(Box.createHorizontalStrut(10));   // keeps "R2" and "4:41" apart in a narrow window
@@ -223,7 +217,10 @@ final class WoodhallowTools {
 
 	private String baronText(long now) {
 		BaronClock baron = stationClock.baron();
-		if (!baron.active()) return stationClock.inDen() ? frayLabel(denRound(now)) : "";
+		if (!baron.active()) {
+			if (!stationClock.inDen()) return "";
+			return denFraysDone(now) ? "Baron round 1 · Starting" : frayLabel(denRound(now));
+		}
 		int bout = baron.boutNumber();
 		long next = baron.nextAt();
 		if (next > 0) return "Baron round " + bout + " done · Next bout " + clock(Math.max(0, next - now + 999) / 1000);
@@ -235,6 +232,12 @@ final class WoodhallowTools {
 
 	/** The Den fray being played; the one just finished while its stations run. */
 	private int denRound(long now) { return stationClock.frayNumber() - (denEnds > now ? 1 : 0); }
+
+	/** The Den has six frays; the Baron follows the sixth's stations. */
+	static final int DEN_FRAYS = 6;
+
+	/** The sixth fray and its stations are done: the Baron is next, though not detected yet. */
+	private boolean denFraysDone(long now) { return denRound(now) > DEN_FRAYS; }
 
 	/** The Den's fray above the tabs: "Fray 5". */
 	static String frayLabel(int fray) { return "Fray " + Math.max(1, fray); }
@@ -280,8 +283,8 @@ final class WoodhallowTools {
 				rightTip = labelRumbleShorthand.getToolTipText();
 				int minute = (int) (elapsed / 60_000);
 				boolean maxDamage = stationClock.inDen() && stationClock.elitesLeft() == 0;
-				// Woodhallow: the groups for an insta on a white name, then the range; elsewhere the range.
-				right = stationClock.inDen() ? RumbleBoard.instaShorthandStacked(minute, maxDamage)
+				// Woodhallow: the yellow range while reds are up, else the white-name insta; elsewhere the range.
+				right = stationClock.inDen() ? RumbleBoard.denShorthand(minute, maxDamage, stationClock.elitesLeft() > 0)
 						: "(" + RumbleBoard.shorthand(minute, maxDamage) + ")";
 			}
 		} else if (forageLeft >= 0) {
@@ -304,7 +307,7 @@ final class WoodhallowTools {
 			leftColor = labelWolvesLeft.getForeground();
 		}
 		String round = !timersBottom() || !stationClock.inDen() ? ""
-				: stationClock.baron().active() ? baronRoundLabel(stationClock.baron().boutNumber())
+				: stationClock.baron().active() || denFraysDone(now) ? baronRoundLabel(stationClock.baron().boutNumber())
 				: roundLabel(denRound(now));
 		if (!round.equals(scanRound.getText())) scanRound.setText(round);
 		scanRound.setForeground(labelWolvesLeftColor);
@@ -681,7 +684,7 @@ final class WoodhallowTools {
 		HoverText.set(labelRumble, "Time into the rumble; red in the last 5 seconds before the punch sizes change");
 		labelRumbleShorthand = new JLabel(" ");
 		labelRumbleShorthand.setFont(bigFont);
-		HoverText.set(labelRumbleShorthand, "<html>Groups to charge this minute: the recommended range,<br>at Woodhallow after the groups for an insta on a white name (in white)</html>");
+		HoverText.set(labelRumbleShorthand, "<html>Groups to charge this minute: the recommended range.<br>At Woodhallow, the range (yellow) while red werewolves are up,<br>then the groups for an insta on a white name (white)</html>");
 		shorthandColor = labelRumbleShorthand.getForeground();
 		// The Rumble tab is the board; the timer and shorthand go in the timer bar above the tabs.
 		rumbleBoard = new RumbleBoard();
@@ -846,7 +849,8 @@ final class WoodhallowTools {
 		}
 		labelRumbleShorthand.setVisible(shorthand);
 		if (shorthand) {
-			String groups = woodhallow ? RumbleBoard.instaShorthand(minute, maxDamage) : RumbleBoard.shorthand(minute, maxDamage);
+			String groups = woodhallow ? RumbleBoard.denShorthand(minute, maxDamage, stationClock.elitesLeft() > 0)
+					: RumbleBoard.shorthand(minute, maxDamage);
 			if (!groups.equals(rumbleGroups)) {
 				rumbleGroups = groups;
 				labelRumbleShorthand.setText(groups);

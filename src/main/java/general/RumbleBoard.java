@@ -144,22 +144,15 @@ public final class RumbleBoard extends JComponent {
 		return -1;
 	}
 
-	/**
-	 * Woodhallow's shorthand as HTML: "(white-name insta) (recommended range)", the insta in white and the
-	 * range in the label's own colour.
-	 */
-	public static String instaShorthand(int minute, boolean maxDamage) {
-		return "<html><font color=#ffffff>(" + instaGroups(minute, WHITE_INSTA_ROWS) + ")</font> ("
-				+ shorthand(minute, maxDamage) + ")</html>";
-	}
 
 	/**
-	 * The same, on two fixed lines (insta groups over the range) for the narrow Scan row. Letting Swing wrap the
-	 * one-line version flickers: the label shows one line for a moment each time it is re-laid out.
+	 * Woodhallow's one number for the rumble shorthand: while red (transformed) werewolves are up, the
+	 * recommended range in the label's own yellow, "(15-16)"; once they are down, or if none transformed,
+	 * the white-name insta in white, "(12)".
 	 */
-	public static String instaShorthandStacked(int minute, boolean maxDamage) {
-		return "<html><font color=#ffffff>(" + instaGroups(minute, WHITE_INSTA_ROWS) + ")</font><br>("
-				+ shorthand(minute, maxDamage) + ")</html>";
+	public static String denShorthand(int minute, boolean maxDamage, boolean redsUp) {
+		if (redsUp) return "(" + shorthand(minute, maxDamage) + ")";
+		return "<html><font color=#ffffff>(" + instaGroups(minute, WHITE_INSTA_ROWS) + ")</font></html>";
 	}
 
 	/** Rows sent by charging this many groups (the nearest smaller listed count if not listed). */
