@@ -28,7 +28,7 @@ final class WoodhallowTools {
 	// Cursed Isles forage timer (Thalassa's), merc plank warning (PP_Timer's), and the rumble minute warning.
 	private final JCheckBox checkBoxPlankSound, checkBoxRumbleSound, checkBoxPurserSound;
 	private final PurserCheck purserCheck = new PurserCheck();
-	// The Scan row: the timer first, the round beside Scan, and the shorthand on the right.
+	// The Scan row: Scan, the round beside it, then the timer and shorthand on the right.
 	private final JCheckBox checkBoxExtendedDnav;
 	/** Where the timers go: TIMERS_TOP, TIMERS_BOTTOM or TIMERS_BOTH (pref "timerplace", top by default). */
 	private final JComboBox<String> comboTimerPlace;
@@ -201,14 +201,20 @@ final class WoodhallowTools {
 		((JComponent) row).revalidate();
 	}
 
-	/** Keep the timer first, the Den/Baron round after Scan, and the shorthand on the right. */
+	/**
+	 * After the Scan button: the Den round ("R5") or Baron bout ("TH 2"), then on the right the timer and its
+	 * shorthand. The row is always two text lines tall, so the Den's stacked shorthand (insta groups over the
+	 * range) never grows the row and makes the window above it jump.
+	 */
 	void addToScanRow(JPanel row) {
-		row.add(scanTimer, 0);
-		row.add(Box.createHorizontalStrut(5), 1);
+		int tall = 2 * scanShorthand.getFontMetrics(scanFont).getHeight() + 2;
+		row.add(Box.createRigidArea(new Dimension(0, tall)));
 		row.add(Box.createHorizontalStrut(6));
 		row.add(scanRound);
 		row.add(Box.createHorizontalStrut(10));   // keeps "R2" and "4:41" apart in a narrow window
 		row.add(Box.createHorizontalGlue());
+		row.add(scanTimer);
+		row.add(Box.createHorizontalStrut(6));
 		row.add(scanShorthand);
 		row.add(Box.createHorizontalStrut(6));
 	}
@@ -275,7 +281,7 @@ final class WoodhallowTools {
 				int minute = (int) (elapsed / 60_000);
 				boolean maxDamage = stationClock.inDen() && stationClock.elitesLeft() == 0;
 				// Woodhallow: the groups for an insta on a white name, then the range; elsewhere the range.
-				right = stationClock.inDen() ? RumbleBoard.instaShorthand(minute, maxDamage)
+				right = stationClock.inDen() ? RumbleBoard.instaShorthandStacked(minute, maxDamage)
 						: "(" + RumbleBoard.shorthand(minute, maxDamage) + ")";
 			}
 		} else if (forageLeft >= 0) {

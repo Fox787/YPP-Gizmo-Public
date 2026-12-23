@@ -34,19 +34,39 @@ class TimerBarLayoutTest {
 					assertEquals("Fray 1", status.getText());
 					assertEquals("R1", round.getText());
 					assertEquals("0:04", GuiTestFixture.field(tools, "scanTimer", JLabel.class).getText());
-					assertEquals(RumbleBoard.instaShorthand(0, false), shorthand.getText());
+					assertEquals(RumbleBoard.instaShorthandStacked(0, false), shorthand.getText());
 					assertNotNull(shorthand.getClientProperty(javax.swing.plaf.basic.BasicHTML.propertyKey),
 							"the rumble shorthand must remain a rendered HTML label");
 					var row = new JPanel(); row.setLayout(new BoxLayout(row, BoxLayout.X_AXIS));
 					row.add(new JButton("Scan")); tools.addToScanRow(row);
-					for (int width : new int[]{220, 280, 393}) {
+					java.util.Set<Integer> heights = new java.util.HashSet<>();
+					for (int width : new int[]{220, 280, 393, 220, 393}) {
 						row.setSize(width, 30);
 						rumble.invoke(tools, 6_000L);
 						row.doLayout();
+						row.invalidate();
+						heights.add(row.getPreferredSize().height);
+						assertTrue(shorthand.getPreferredSize().height <= row.getPreferredSize().height,
+								"wrapped shorthand fits the row at " + width);
 						assertFalse(round.getBounds().intersects(shorthand.getBounds()), "round overlaps shorthand at " + width);
 						assertTrue(round.getWidth() >= round.getPreferredSize().width, "round clipped at " + width);
 						assertTrue(shorthand.getX() + shorthand.getWidth() <= width, "shorthand clipped at " + width);
 					}
+					// Squeezed and painted (as the game does every tick), the stacked shorthand keeps its size and the row its height.
+					row.setSize(393, 30); row.doLayout(); row.invalidate();
+					int steady = row.getPreferredSize().height;
+					java.awt.Dimension before = shorthand.getPreferredSize();
+					var image = new java.awt.image.BufferedImage(400, 80, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+					for (int squeeze : new int[]{10, 0, 10}) {
+						shorthand.setSize(before.width - squeeze, before.height);
+						shorthand.paint(image.getGraphics());
+						assertEquals(before, shorthand.getPreferredSize(), "the stacked shorthand doesn't rewrap");
+						row.invalidate();
+						assertEquals(steady, row.getPreferredSize().height, "the Scan row keeps its height");
+					}
+					assertEquals(1, heights.size(), "the Scan row keeps one height as the shorthand wraps: " + heights);
+					assertTrue(round.getX() < GuiTestFixture.field(tools, "scanTimer", JLabel.class).getX(),
+							"Scan, then the round, then the timer");
 
 					clock.message("6 o' 6 still standin'! To yer stations!", 10_000);
 					local.feed("Popped [replaced=class com.threerings.piracy.puzzle.boxing.client.a]", 10_000);

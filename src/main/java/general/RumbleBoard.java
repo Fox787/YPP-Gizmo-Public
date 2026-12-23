@@ -153,6 +153,15 @@ public final class RumbleBoard extends JComponent {
 				+ shorthand(minute, maxDamage) + ")</html>";
 	}
 
+	/**
+	 * The same, on two fixed lines (insta groups over the range) for the narrow Scan row. Letting Swing wrap the
+	 * one-line version flickers: the label shows one line for a moment each time it is re-laid out.
+	 */
+	public static String instaShorthandStacked(int minute, boolean maxDamage) {
+		return "<html><font color=#ffffff>(" + instaGroups(minute, WHITE_INSTA_ROWS) + ")</font><br>("
+				+ shorthand(minute, maxDamage) + ")</html>";
+	}
+
 	/** Rows sent by charging this many groups (the nearest smaller listed count if not listed). */
 	private static int rowsFor(Map<Integer, int[]> row, int groups) {
 		Map.Entry<Integer, int[]> e = ((TreeMap<Integer, int[]>) row).floorEntry(groups);

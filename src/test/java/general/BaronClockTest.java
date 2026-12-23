@@ -692,11 +692,10 @@ class BaronClockTest {
 					assertEquals("Jice", GuiTestFixture.field(tools, "labelForageDetail", JLabel.class).getText());
 					assertTrue(GuiTestFixture.field(tools, "scanShorthand", JLabel.class).getText().isBlank());
 					assertEquals("TH 1", GuiTestFixture.field(tools, "scanRound", JLabel.class).getText(), "the Baron bout beside Scan");
-					assertSame(bottom.get(tools), row.getComponent(0));
 					for (int width : new int[]{100, 140, 180, 250}) {
 						row.setSize(width, 30); row.doLayout();
 						JLabel timer = (JLabel) bottom.get(tools);
-						assertEquals(0, timer.getX());
+						assertTrue(timer.getX() >= row.getComponent(0).getWidth(), "timer after Scan at " + width);
 						assertTrue(timer.getWidth() >= timer.getPreferredSize().width, "timer clipped at " + width);
 					}
 					JPanel bar = GuiTestFixture.field(tools, "forageBar", JPanel.class);
