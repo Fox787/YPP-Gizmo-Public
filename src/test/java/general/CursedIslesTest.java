@@ -86,11 +86,12 @@ class CursedIslesTest {
 	}
 
 	@Test
-	void woodhallowShorthandIsTheWhiteNameInstaThenTheRange() {
+	void woodhallowShorthandIsTheYellowRangeWhileRedsAreUpElseTheWhiteInsta() {
 		// Minute 1: 9 groups send 7 rows, 10 send 11 (past the 10-row white line); the range is 12-13.
 		assertEquals(10, RumbleBoard.instaGroups(1, RumbleBoard.WHITE_INSTA_ROWS));
-		assertEquals("<html><font color=#ffffff>(10)</font> (12-13)</html>", RumbleBoard.instaShorthand(1, false));
-		assertEquals("<html><font color=#ffffff>(10)</font><br>(12-13)</html>", RumbleBoard.instaShorthandStacked(1, false));
+		assertEquals("(12-13)", RumbleBoard.denShorthand(1, false, true));
+		assertEquals("<html><font color=#ffffff>(10)</font></html>", RumbleBoard.denShorthand(1, false, false));
+		assertEquals("<html><font color=#ffffff>(10)</font></html>", RumbleBoard.denShorthand(1, true, false));
 		for (int m = 0; m <= 15; m++) assertTrue(RumbleBoard.instaGroups(m, RumbleBoard.WHITE_INSTA_ROWS) > 0);
 	}
 }
