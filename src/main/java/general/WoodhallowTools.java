@@ -454,6 +454,7 @@ final class WoodhallowTools {
 	}
 
 	void start() {
+		rumbleClock.setFinalReportListener(stationClock::confirmGameLogEnd);
 		rumbleClock.setPuzzleListener((object, at) ->
 				SwingUtilities.invokeLater(() -> activityTracker.ownPuzzle(object, at)));
 		files = Executors.newSingleThreadScheduledExecutor(task -> {
@@ -568,7 +569,8 @@ final class WoodhallowTools {
 	}
 
 	/**
-	 * When Woodhallow's current station period ends: the client's own "Next wave in" countdown once it has
+	 * When Woodhallow's current station period ends: the scene's server-adjusted deadline first;
+	 * otherwise the client's own "Next wave in" countdown once it has
 	 * been read this period (DenWaveClock), else the chat's estimate. 0 when no period is on. Stations are
 	 * open while the chat's estimate hasn't passed, or, until the chat marks the period's end, while the
 	 * client's countdown runs.
@@ -576,6 +578,7 @@ final class WoodhallowTools {
 	private long denStationEnd(long now) {
 		StationClock.Period period = stationClock.current();
 		if (period == null || !stationClock.inDen() || now - period.start >= 360_000) return 0;
+		if ("client".equals(period.timingSource)) return period.end > now ? period.end : 0;
 		if (period.start != wavePeriodStart) {
 			wavePeriodStart = period.start;
 			waveClock.reset();

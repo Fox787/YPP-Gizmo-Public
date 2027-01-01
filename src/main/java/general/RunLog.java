@@ -353,13 +353,21 @@ public final class RunLog {
 		return pending().stream().filter(file -> thisPirate(file, name, sea)).toList();
 	}
 
-	/** Uses the scanned reports only when their chest totals account for all three tiers taken aboard. */
+	/** Uses scans only when all three earned tiers match retained cargo plus hold-full losses. */
 	static Map<String, int[]> pirateLoot(List<Path> files, ChatLog.Run run, LocalDateTime end) {
-		if (run.voyage == null || run.arrivedAt == null || end == null || Arrays.stream(run.tiers).sum() <= 0)
-			return Map.of();
+		return lootEvidence(files, run, end).shares();
+	}
+
+	record LootEvidence(Map<String, int[]> shares, boolean topTierOnly) { }
+
+	static LootEvidence lootEvidence(List<Path> files, ChatLog.Run run, LocalDateTime end) {
+		int[] earned = run.recordTiers();
+		if (run.voyage == null || run.arrivedAt == null || end == null || Arrays.stream(earned).sum() <= 0)
+			return new LootEvidence(Map.of(), false);
 		String station = "vampireLairs".equals(run.voyage) ? "Treasure Haul" : "Foraging";
 		Map<String, int[]> byPirate = new LinkedHashMap<>();
 		int[] total = new int[3];
+		boolean topTierOnly = false;
 		for (Path file : files) {
 			try (var reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
 				String report;
@@ -371,25 +379,28 @@ public final class RunLog {
 					if (time == null || time.isBefore(run.arrivedAt) || !time.isBefore(end)) continue;
 					Matcher row = LOOT_ROW.matcher(report);
 					while (row.find()) {
-						if (!station.equals(row.group(1))) continue;
+						if (!station.equals(row.group(1)) && !("woodhallow".equals(run.voyage) && "Treasure Haul".equals(row.group(1)))) continue;
 						int[] loot = byPirate.computeIfAbsent(row.group(2), name -> new int[3]);
+						int[] own = new int[3];
 						for (int tier = 0; tier < 3; tier++) {
 							int count = Integer.parseInt(row.group(5 - tier));
+							own[tier] = count;
 							loot[tier] += count;
 							total[tier] += count;
 						}
+						if ("Foraging".equals(row.group(1))) topTierOnly |= VoyageRecords.topTierOnly(own);
 					}
 				}
 			} catch (IOException | DateTimeParseException | NumberFormatException e) {
-				return Map.of();
+				return new LootEvidence(Map.of(), topTierOnly);
 			}
 		}
-		return Arrays.equals(total, run.tiers) ? byPirate : Map.of();
+		return new LootEvidence(Arrays.equals(total, earned) ? byPirate : Map.of(), topTierOnly);
 	}
 
 	private static LocalDateTime reportTime(String report) {
 		Matcher time = REPORT_TIME.matcher(report);
-		boolean timed = report.contains("\"period_from_chat_log\":true");
+		boolean timed = report.contains("\"period_from_chat_log\":true") || report.contains("\"period_timed\":true");
 		while (time.find()) {
 			if (!timed || "ended_at".equals(time.group(1))) return LocalDateTime.parse(time.group(2));
 		}
@@ -553,7 +564,11 @@ public final class RunLog {
 		j.field("started_at", LocalDateTime.ofInstant(Instant.ofEpochMilli(p.start), ZoneId.systemDefault()).toString());
 		j.field("ended", p.end);
 		j.field("ended_at", LocalDateTime.ofInstant(Instant.ofEpochMilli(p.end), ZoneId.systemDefault()).toString());
-		j.field("period_from_chat_log", p.timedToTimer);
+		j.field("period_from_chat_log", p.timedToTimer && "chat".equals(p.timingSource));
+		j.field("period_timed", p.timedToTimer).field("timing_source", p.timingSource)
+				.field("start_observed", p.startObserved);
+		if (p.clientDeadline > 0) j.field("client_deadline", p.clientDeadline);
+		if (p.gameLogConfirmedAt > 0) j.field("game_log_confirmed_at", p.gameLogConfirmedAt);
 		if (!p.stationActivity.isEmpty()) {
 			j.key("station_activity").openArray();
 			for (var event : p.stationActivity)

@@ -42,6 +42,7 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 
 	public static final String AUTOCOPY = "autocopy", COPYSCANTOVESSEL = "copyscantovessel", COPYSCORETOVESSEL = "copyscoretovessel", AUTOREAD = "autoread", BROKENRECORDALERT = "brokenrecordalert",
 			DEBUG = "debug", IGNOREAI = "ignoreai",
+			RECORDSOUND = "recordsound",
 
 			SCANWRITEDATE = "scanwritedate", SCANUSETABS = "scanusetabs", SCANOCEAN = "scanocean",
 			SCANSTATIONHEADERS = "scanstationheaders", SCANSTATION = "scanstation", SCANPIRATE = "scanpirate",
@@ -78,6 +79,7 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 	private JButton buttonOutputCombined;
 	private JButton buttonOutputCarpAvg;
 	private JCheckBox checkBoxAutoCopy, checkBoxCopyScanToVessel, checkBoxCopyScoreToVessel, checkBoxBrokenRecordAlert;
+	private JCheckBox checkBoxRecordSound;
 	private JCheckBox checkBoxDebug, checkBoxIgnoreAI;
 	private JLabel labelDRCount;
 
@@ -124,6 +126,7 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 	private final Map<RunRecordAlerts.Run, RunRecordAlerts> runRecordAlerts = new LinkedHashMap<>();
 	private final java.util.Set<RunRecordAlerts.Run> checkedRecordEntries = new java.util.HashSet<>();
 	private final java.util.Set<String> printedRecordAlerts = new java.util.HashSet<>();
+	private String printedRecordData;
 	private JButton buttonGetRecords;
 	private JLabel labelRecordStatus;
 	private final Map<String, JPanel> recordPanels = new LinkedHashMap<>();
@@ -144,6 +147,7 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 
 	private final ReportClipboard reportClipboard = new ReportClipboard();
 	private final Consumer<String> clipboardWriter;
+	private final Consumer<String> recordSoundPlayer;
 	private final Consumer<Boolean> clipboardHotkey;
 	private String clipboardProblem;
 	/** Ctrl+P anywhere copies the next queued piece; runs only while pieces are queued. */
@@ -582,10 +586,13 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 			// One pirate's forage in this DR.
 			int[] own = {t[2], t[1], t[0]};
 			pirateLoot.put(d.getName(), own);
-			List<String> me = List.of(d.getName());
-			lines.add(alerts.compare(0, VoyageRecords.DR_CHESTS, own[0], time, me, own));
-			lines.add(alerts.compare(0, VoyageRecords.DR_SCORE, VoyageRecords.lootScore(voyage, own), time, me, own));
 		}
+		// A top-tier-only forager puts every forage claim from this DR in need of review.
+		pirateLoot.forEach((name, own) -> {
+			List<String> me = List.of(name);
+			lines.add(alerts.compare(0, VoyageRecords.DR_CHESTS, own[0], time, me, own, pirateLoot));
+			lines.add(alerts.compare(0, VoyageRecords.DR_SCORE, VoyageRecords.lootScore(voyage, own), time, me, own, pirateLoot));
+		});
 		List<String> pirates = data.data.values().stream().flatMap(m -> m.keySet().stream()).distinct().sorted().toList();
 		int crew = pirates.size();
 		lines.add(alerts.compare(crew, VoyageRecords.DR_CHESTS, loot[0], time, pirates, loot, pirateLoot));
@@ -624,12 +631,12 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 			if (stationClock.latestArrival() > run.arrival()) alerts.end(now);
 			if (!alerts.ready(now)) continue;
 			List<String> lines = new ArrayList<>(alerts.finish());
-			lines.addAll(completedEntryRecords(run, entry));
+			lines.addAll(completedEntryRecords(run, entry, now));
 			printRecordLines(lines);
 		}
 	}
 
-	private List<String> completedEntryRecords(RunRecordAlerts.Run run, ChatLog.Run entry) {
+	private List<String> completedEntryRecords(RunRecordAlerts.Run run, ChatLog.Run entry, long now) {
 		if (checkedRecordEntries.contains(run)) return List.of();
 		List<String> lines;
 		if (LairRecordChecks.VOYAGE.equals(run.voyage())) {
@@ -640,33 +647,43 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 			if (rounds.isEmpty()) return List.of();
 			lines = LairRecordChecks.entry(voyageRecords, rounds, evidence, run.ocean());
 		} else {
-			if (entry == null || !entry.finished() || entry.recordCrew().isEmpty()) return List.of();
+			if (entry == null || !entry.cargoSettled(now) || entry.recordCrew().isEmpty()) return List.of();
 			GameLog.Info identity = GameLog.read();
-			Map<String, int[]> shares = identity == null ? Map.of() : RunLog.pirateLoot(
+			RunLog.LootEvidence loot = identity == null ? new RunLog.LootEvidence(Map.of(), false) : RunLog.lootEvidence(
 					runLog.pending(identity.pirate, run.ocean()), entry, java.time.LocalDateTime.now());
-			lines = List.of(voyageRecords.check(entry, run.ocean(), shares).split("\n"));
+			RunRecordAlerts alerts = runRecordAlerts.get(run);
+			lines = List.of(voyageRecords.check(entry, run.ocean(), loot.shares(),
+					loot.topTierOnly() || alerts != null && alerts.needsForageReview()).split("\n"));
 		}
 		checkedRecordEntries.add(run);
 		return lines.stream().filter(DRGizmoGUI::isRecordAlert).toList();
 	}
 
 	private static boolean isRecordAlert(String line) {
+		line = VoyageRecords.alertBody(line);
 		return line.startsWith("New record") || line.startsWith("Record tied:");
 	}
 
 	private void printRecordLines(List<String> lines) {
 		boolean newRecord = false;
+		boolean hasNewRecordResult = false;
 		for (String line : lines) {
 			if (line.isEmpty()) continue;
+			hasNewRecordResult |= VoyageRecords.alertBody(line).startsWith("New record");
 			// Live checks, rescans and booty exports can find the same record again.
 			if (isRecordAlert(line) && !printedRecordAlerts.add(
 					String.valueOf(recordsOcean()).toLowerCase(java.util.Locale.ROOT) + "|" + line)) continue;
 			printStatus(voyageRecords.shipLine(line), false);
-			newRecord |= line.startsWith("New record");
+			newRecord |= VoyageRecords.alertBody(line).startsWith("New record");
 		}
 		// Just the data Puzzle Practice reads; the full message to send stays on Copy claims.
-		String data = newRecord ? voyageRecords.claimData() : null;
-		if (data != null) printStatus(data, false);
+		String data = hasNewRecordResult ? voyageRecords.claimData() : null;
+		if (data != null && !data.equals(printedRecordData)) {
+			printStatus(data, false);
+			printedRecordData = data;
+		}
+		if (newRecord && checkBoxBrokenRecordAlert.isSelected() && checkBoxRecordSound.isSelected())
+			recordSoundPlayer.accept(Sounds.RECORD);
 	}
 
 	/** A small window listing every record Gizmo has from Puzzle Practice, one voyage at a time. */
@@ -1136,6 +1153,13 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 			globalPrefs.putBoolean(BROKENRECORDALERT, checkBoxBrokenRecordAlert.isSelected());
 		});
 		records.add(checkBoxBrokenRecordAlert);
+		checkBoxRecordSound = new JCheckBox("Play sound for new records");
+		HoverText.set(checkBoxRecordSound, "Play a short chime when a new or beaten record is announced.\nTies and repeated alerts stay quiet. Uses the Gizmo volume in Timers & sounds.");
+		checkBoxRecordSound.addActionListener(ev ->
+				globalPrefs.putBoolean(RECORDSOUND, checkBoxRecordSound.isSelected()));
+		records.add(checkBoxRecordSound);
+		checkBoxBrokenRecordAlert.addItemListener(ev ->
+				checkBoxRecordSound.setEnabled(checkBoxBrokenRecordAlert.isSelected()));
 		records.add(Box.createVerticalStrut(3));
 
 		buttonGetRecords = new JButton("Refresh");
@@ -1459,7 +1483,14 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 
 	/** Allows isolated scan tests to use a fake clipboard and avoid starting a global key listener. */
 	DRGizmoGUI(Window window, Consumer<String> clipboardWriter, Consumer<Boolean> clipboardHotkey) {
+		this(window, clipboardWriter, clipboardHotkey, Sounds::play);
+	}
+
+	/** Allows record alert tests to observe sounds without playing audio. */
+	DRGizmoGUI(Window window, Consumer<String> clipboardWriter, Consumer<Boolean> clipboardHotkey,
+	           Consumer<String> recordSoundPlayer) {
 		this.clipboardWriter = clipboardWriter;
+		this.recordSoundPlayer = recordSoundPlayer;
 		this.clipboardHotkey = clipboardHotkey == null ? scanCopyHotkey::setActive : clipboardHotkey;
 
 		this.window = window;
@@ -2256,46 +2287,10 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 
 	/** Adds chat log and game log context to a scanned booty division and writes it out. */
 	private int[] promptForChestTotals(BootyExporter.ChestGap gap) {
-		JCheckBox dontAsk = new JCheckBox("Don't ask me again");
-		String summary = String.format("The crew opened %,d chests, and the chat log accounts for %,d.",
-				gap.opened(), gap.logged());
-		String question = "Enter the total number of each chest size for the whole division:";
-		JPanel fields = new JPanel(new GridLayout(3, 2, 8, 4));
-		JSpinner[] counts = new JSpinner[3];
-		String[] labels = {"Small chests", "Medium chests", "Large chests"};
-		int[] logged = gap.loggedTiers();
-		for (int tier = 0; tier < counts.length; tier++) {
-			counts[tier] = new JSpinner(new SpinnerNumberModel(logged[2 - tier], logged[2 - tier], gap.opened(), 1));
-			fields.add(new JLabel(labels[tier]));
-			fields.add(counts[tier]);
-		}
-		JLabel entered = new JLabel();
-		Runnable updateTotal = () -> entered.setText(String.format("Total: %,d of %,d chests opened",
-				java.util.Arrays.stream(counts).mapToLong(s -> ((Number) s.getValue()).longValue()).sum(), gap.opened()));
-		for (JSpinner count : counts) count.addChangeListener(e -> updateTotal.run());
-		updateTotal.run();
-		Object[] choices = {"Use chest totals", "Export as is"};
-		while (true) {
-			int choice = JOptionPane.showOptionDialog(this, new Object[]{summary, question, fields, entered, dontAsk},
-					"Chest totals for booty division", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE,
-					null, choices, choices[1]);
-			if (choice != 0) {
-				if (dontAsk.isSelected()) checkBoxPromptMissingRun.setSelected(false);
-				return null;
-			}
-			try {
-				for (JSpinner count : counts) count.commitEdit();
-				int[] tiers = {((Number) counts[2].getValue()).intValue(), ((Number) counts[1].getValue()).intValue(),
-						((Number) counts[0].getValue()).intValue()};
-				int[] additional = gap.additionalFromTotals(tiers);
-				if (dontAsk.isSelected()) checkBoxPromptMissingRun.setSelected(false);
-				return additional;
-			} catch (java.text.ParseException | IllegalArgumentException ex) {
-				JOptionPane.showMessageDialog(this, "Enter total counts adding up to " + gap.opened()
-						+ ", with each size at least its logged count.",
-						"Check chest counts", JOptionPane.WARNING_MESSAGE);
-			}
-		}
+		ChestTotalsDialog dialog = new ChestTotalsDialog(this, gap);
+		dialog.setVisible(true);
+		if (dialog.dontAskAgain()) checkBoxPromptMissingRun.setSelected(false);
+		return dialog.additionalChests();
 	}
 
 	private void exportBooty(BootyDivision booty) {
@@ -2354,8 +2349,10 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 			RunRecordAlerts.Run recordRun = new RunRecordAlerts.Run(run.voyage, booty.ocean(), arrival);
 			boolean alreadyAnnounced = checkedRecordEntries.contains(recordRun);
 			java.time.LocalDateTime end = i + 1 < runs.size() ? runs.get(i + 1).arrivedAt : booty.chat.openedAt;
-			Map<String, int[]> pirateLoot = RunLog.pirateLoot(booty.runFiles, run, end);
-			String result = voyageRecords.check(run, booty.ocean(), pirateLoot);
+			RunLog.LootEvidence loot = RunLog.lootEvidence(booty.runFiles, run, end);
+			RunRecordAlerts alerts = runRecordAlerts.get(recordRun);
+			String result = voyageRecords.check(run, booty.ocean(), loot.shares(),
+					loot.topTierOnly() || alerts != null && alerts.needsForageReview());
 			if (!alreadyAnnounced && !result.isEmpty()) printRecordLines(List.of(result.split("\n")));
 			if (!run.recordCrew().isEmpty()) checkedRecordEntries.add(recordRun);
 		}
@@ -2395,6 +2392,7 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 		if (voyageRecords == null || !voyageRecords.folder().equals(folder)) {
 			runRecordAlerts.clear();
 			checkedRecordEntries.clear();
+			printedRecordData = null;
 			printedRecordAlerts.clear();
 			voyageRecords = new VoyageRecords(folder);
 			updateRecordPanels();
@@ -2441,6 +2439,8 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 		}
 		checkBoxDebug.setSelected(globalPrefs.getBoolean(DEBUG, false));
 		checkBoxBrokenRecordAlert.setSelected(globalPrefs.getBoolean(BROKENRECORDALERT, true));
+		checkBoxRecordSound.setSelected(globalPrefs.getBoolean(RECORDSOUND, true));
+		checkBoxRecordSound.setEnabled(checkBoxBrokenRecordAlert.isSelected());
 		checkBoxAutoCopy.setSelected(globalPrefs.getBoolean(AUTOCOPY, true));
 		checkBoxIgnoreAI.setSelected(globalPrefs.getBoolean(IGNOREAI, false));
 		loadProfileSettings();
@@ -2515,6 +2515,7 @@ public class DRGizmoGUI extends JFrame implements ActionListener{
 	private boolean saveCurrentSettings() {
 		if (!saveProfileSettings()) return false;
 		globalPrefs.putBoolean(BROKENRECORDALERT, checkBoxBrokenRecordAlert.isSelected());
+		globalPrefs.putBoolean(RECORDSOUND, checkBoxRecordSound.isSelected());
 		globalPrefs.putBoolean(DEBUG, checkBoxDebug.isSelected());
 		globalPrefs.putBoolean(AUTOCOPY, checkBoxAutoCopy.isSelected());
 		globalPrefs.putBoolean(IGNOREAI, checkBoxIgnoreAI.isSelected());

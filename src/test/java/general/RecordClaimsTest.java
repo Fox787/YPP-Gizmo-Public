@@ -31,6 +31,79 @@ class RecordClaimsTest {
 	}
 
 	@Test
+	void overallRecordNamesScopeAndSubmitsChestsInIncreasingSizeOrderAfterReload() throws Exception {
+		Files.writeString(folder.resolve(VoyageRecords.RECORDS), """
+				[{"voyage":"woodhallow","ocean":"emerald","kind":"chests","crewSize":8,"value":308}]
+				""");
+		VoyageRecords records = new VoyageRecords(folder);
+		List<String> pirates = List.of("Gummybears", "Hazardis", "Helium", "Kriosx", "Mikethyson", "Osagras", "Razorruby", "Xioch");
+		int[] loot = {314, 435, 0};
+		String line = records.compare("woodhallow", "emerald", 8, VoyageRecords.CHESTS, 314,
+				"2026-12-30T22:32:11", pirates, loot);
+		assertEquals("We beat the 8-pirate Overall entry record for most dire chests: 314 (beats 308)", records.shipLine(line));
+		assertTrue(line.contains("Overall entry"), line);
+		assertArrayEquals(new int[]{314, 435, 0}, loot);
+		String stored = Files.readString(folder.resolve("record_claims.jsonl"));
+		assertTrue(stored.contains("\"loot\":[314,435,0]"), stored);
+		String data = records.claimData();
+		assertTrue(data.contains("\"category\":\"Most dire chests\""), data);
+		assertTrue(data.contains("\"loot\":[0,435,314]"), data);
+		assertTrue(data.contains("\"lootOrder\":\"small-medium-large\""), data);
+		records = new VoyageRecords(folder);
+		assertEquals(data, records.claimData());
+		assertTrue(records.claimMessage().contains("Overall entry"));
+		assertTrue(records.claimMessage().contains("Loot 0/435/314."));
+		assertEquals(stored, Files.readString(folder.resolve("record_claims.jsonl")));
+	}
+
+	@Test
+	void overallScoreLabelsAlsoApplyToFirstRecordsAndTiesWhileThStaysDistinct() throws Exception {
+		VoyageRecords records = records();
+		int[] loot = {4, 2, 1};
+		String first = records.compare("woodhallow", "emerald", 3, VoyageRecords.SCORE, 17, TIME, PIRATES, loot);
+		assertEquals("We set the first 3-pirate Overall entry record for best score: 17", records.shipLine(first));
+		String tie = records.compare("woodhallow", "emerald", 2, VoyageRecords.SCORE, 1, TIME, PIRATES, loot);
+		assertEquals("We tied the 2-pirate Overall entry record for best score: 1", records.shipLine(tie));
+		String th = records.compare("woodhallow", "emerald", 2, VoyageRecords.TH_CHESTS, 4, TIME, PIRATES, loot);
+		assertEquals("We set the first 2-pirate record for most dire chests in one TH DR: 4", records.shipLine(th));
+		assertTrue(records.claimData().contains("\"category\":\"Most dire chests in one TH DR\""));
+		assertTrue(records.claimData().contains("\"loot\":[1,2,4]"));
+	}
+
+	@Test
+	void cargoBreakdownReplacesScanLootWithTheSameRecordValueAndSurvivesReload() throws Exception {
+		VoyageRecords records = records();
+		records.compare("woodhallow", "emerald", 2, VoyageRecords.CHESTS, 4, TIME, PIRATES, new int[]{4, 2, 0},
+				Map.of("Alice", new int[]{3, 1, 0}, "Bob", new int[]{1, 1, 0}));
+		assertTrue(records.claimData().contains("\"loot\":[0,2,4]"));
+		records.compare("woodhallow", "emerald", 2, VoyageRecords.CHESTS, 4, TIME, PIRATES, new int[]{4, 5, 20});
+		assertEquals(1, records.pendingClaims().size());
+		assertTrue(records.claimData().contains("\"loot\":[20,5,4]"), records.claimData());
+		assertFalse(records.claimData().contains("pirateScores"), "old scan shares cannot explain changed overall cargo");
+		assertEquals(records.claimData(), new VoyageRecords(folder).claimData());
+		assertEquals(2, Files.readAllLines(folder.resolve("record_claims.jsonl")).size(), "preserve both evidence snapshots");
+	}
+
+	@Test
+	void entryTotalsAndIndividualDutyReportsHaveExplicitScope() throws Exception {
+		VoyageRecords records = records();
+		for (String voyage : List.of("cursedIsles", "vampireLairs")) {
+			for (String kind : List.of(VoyageRecords.CHESTS, VoyageRecords.SCORE)) {
+				String line = records.compare(voyage, "emerald", 2, kind, 7, TIME, PIRATES, new int[]{1, 2, 4});
+				assertTrue(records.shipLine(line).contains("2-pirate Entry record for "), line);
+			}
+		}
+		for (String voyage : List.of("woodhallow", "cursedIsles", "vampireLairs")) {
+			for (String kind : List.of(VoyageRecords.DR_CHESTS, VoyageRecords.DR_SCORE)) {
+				String line = records.compare(voyage, "emerald", 0, kind, 7, TIME, List.of("Alice"), new int[]{1, 2, 4});
+				String ship = records.shipLine(line);
+				assertTrue(ship.startsWith("Alice set the first record for "), ship);
+				assertTrue(ship.contains("one forage") || ship.contains("one DR") || ship.contains("one duty report"), ship);
+			}
+		}
+	}
+
+	@Test
 	void removalPersistsAndSuppressesRescansWithoutLosingEvidenceOrOtherRecords() throws Exception {
 		VoyageRecords records = records();
 		compare(records, "chests", 4, TIME);

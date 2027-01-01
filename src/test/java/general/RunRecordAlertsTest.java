@@ -46,7 +46,7 @@ class RunRecordAlertsTest {
 				invoke(gui, "printRecordLines", List.class, List.of(first, score, ""));
 				String data = records.claimData();
 				assertTrue(data.startsWith("[{") && data.endsWith("}]"), data);
-				assertEquals("We beat the 2-pirate record for most dire chests: 4 (beats 1)", records.shipLine(first));
+				assertEquals("Check DC Only: We beat the 2-pirate Overall entry record for most dire chests: 4 (beats 1)", records.shipLine(first));
 				assertEquals(List.of(records.shipLine(first), records.shipLine(score), data),
 						output.getText().lines().filter(line -> !line.isBlank()).toList(),
 						"a short line for the crew, then only the array Puzzle Practice reads");
@@ -152,7 +152,7 @@ class RunRecordAlertsTest {
 		assertTrue(lines.get(0).contains("4 beats 2"));
 		RunRecordAlerts missing = new RunRecordAlerts(records, new RunRecordAlerts.Run("cursedIsles", "emerald", 20));
 		assertEquals("", missing.compare(3, "drChests", 5, "2026-11-24T12:02", List.of("Alice", "Bob", "Cara"), new int[]{5, 0, 0}));
-		assertTrue(missing.finish().get(0).startsWith("New record?"));
+		assertTrue(VoyageRecords.alertBody(missing.finish().get(0)).startsWith("New record?"));
 	}
 
 	@Test
@@ -216,7 +216,7 @@ class RunRecordAlertsTest {
 		assertNull(records.claimData());
 		entry.pirates.add("Bob");
 		assertTrue(alerts.denEntryRecords(entry).stream().anyMatch(line -> line.contains("17 beats 1")));
-		assertTrue(records.claimData().contains("\"loot\":[4,2,1]"), records.claimData());
+		assertTrue(records.claimData().contains("\"loot\":[1,2,4]"), records.claimData());
 		assertTrue(alerts.denEntryRecords(entry).isEmpty(), "unchanged ticks need no further record checks");
 	}
 
@@ -262,7 +262,7 @@ class RunRecordAlertsTest {
 				assertTrue(output.getText().contains("most dire chests: 8 (beats 1)"), output.getText());
 				assertTrue(output.getText().contains("best score: 32 (beats 1)"), output.getText());
 				assertFalse(clock.recordEntry(arrival).over(), "the crew is still in the den");
-				assertTrue(records.claimData().contains("\"loot\":[8,4,0]"), records.claimData());
+				assertTrue(records.claimData().contains("\"loot\":[0,4,8]"), records.claimData());
 				clock.message("Ye have taken aboard 9 dire chests!", now);
 				clock.message("Ye have taken aboard 4 lunar lockers!", now + 1);
 				invoke(gui, "finishRunRecords", long.class, now + 2);
@@ -278,6 +278,49 @@ class RunRecordAlertsTest {
 				invoke(gui, "processDutyReport", DRGroupData.class, report("Den", new int[]{0, 0, 2}));
 				assertTrue(output.getText().contains("most dire chests: 2 (beats 1)"), output.getText());
 				assertFalse(output.getText().contains("most dire chests: 10"), output.getText());
+			});
+		}
+	}
+
+	@ParameterizedTest
+	@CsvSource({"false", "true"})
+	void overallCargoWaitsForItsLastTierAndUpdatesARepeatedRecordWithoutAnotherAlert(boolean holdFull) throws Exception {
+		benchmarks("woodhallow", 0);
+		try (GuiTestFixture fixture = new GuiTestFixture(folder)) {
+			fixture.prefs.putBoolean("autocopy", false);
+			fixture.prefs.putBoolean("autoscan", false);
+			fixture.prefs.putBoolean("scoreperminute", false);
+			fixture.prefs.putBoolean("brokenrecordalert", true);
+			SwingUtilities.invokeAndWait(() -> {
+				DRGizmoGUI gui = fixture.open(text -> { });
+				field(gui, "profileSelector", main.java.prefobj.RadioButtonProfileSelector.class).selectForActivity("Den");
+				field(gui, "comboBoxScanOcean", JComboBox.class).setSelectedItem("Emerald");
+				StationClock clock = field(gui, "stationClock", StationClock.class);
+				VoyageRecords records = field(gui, "voyageRecords", VoyageRecords.class);
+				JTextArea output = field(gui, "textAreaOutput", JTextArea.class);
+				long now = System.currentTimeMillis(), arrival = now - 300_000;
+				clock.message(StationClock.ARRIVAL, arrival);
+				clock.message("Game over.  Winners: Alice, Bob.", arrival + 1000);
+				clock.message("2 o' 2 still standin'! To yer stations!", arrival + 2000);
+				clock.message("Wolf-kin approach!", arrival + 122_000);
+				invoke(gui, "processDutyReport", DRGroupData.class, report("Den", new int[]{0, 2, 4}));
+				assertTrue(records.claimData().contains("\"loot\":[0,2,4]"));
+				clock.message("The lair be plundered! The night be yers!", now - 10_000);
+				clock.message("Ye have taken aboard 4 dire chests!", now);
+				clock.message("Ye have taken aboard 5 lunar lockers!", now + 1000);
+				invoke(gui, "finishRunRecords", long.class, now + 5000);
+				assertTrue(records.claimData().contains("\"loot\":[0,2,4]"), "cargo burst has not settled");
+				clock.message(holdFull ? "Ye have taken aboard 0 wolf boxes! 20 were abandoned as the booty is full!"
+						: "Ye have taken aboard 20 wolf boxes!", now + 5001);
+				invoke(gui, "finishRunRecords", long.class, now + 10_000);
+				assertTrue(records.claimData().contains("\"loot\":[0,2,4]"), "wait after the last tier too");
+				invoke(gui, "finishRunRecords", long.class, now + 10_001);
+				assertTrue(records.claimData().contains("\"loot\":[20,5,4]"), records.claimData());
+				assertTrue(output.getText().contains("\"loot\":[20,5,4]"), "print updated JSON even when the dire record value is unchanged");
+				assertEquals(1, output.getText().lines().filter(line -> line.contains("most dire chests: 4 (beats 1)")).count());
+				String before = output.getText();
+				invoke(gui, "finishRunRecords", long.class, now + 20_000);
+				assertEquals(before, output.getText());
 			});
 		}
 	}

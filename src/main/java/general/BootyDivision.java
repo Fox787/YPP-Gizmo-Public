@@ -234,6 +234,10 @@ public class BootyDivision {
 				j.closeArray();
 			}
 			writeChestTiers(j, "chests_taken_aboard", run.tiers);
+			if (java.util.Arrays.stream(run.abandonedTiers).anyMatch(count -> count > 0)) {
+				writeChestTiers(j, "chests_abandoned_hold_full", run.abandonedTiers);
+				writeChestTiers(j, "chests_earned", run.recordTiers());
+			}
 			Map<String, int[]> evidence = RunLog.pirateLoot(runFiles, run, end);
 			if (!evidence.isEmpty()) {
 				j.key("pirate_chest_counts").open();

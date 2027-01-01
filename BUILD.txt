@@ -28,6 +28,8 @@ For updates, use the guarded installer after closing that client:
 It reads the installed jar's package and builds with that same package, rejects mismatched
 jars, and backs up the jars, extra.txt and Java preferences before replacing anything. It only
 updates the specified client. Use -SkipBuild to install an already-built, matching dist jar.
+If a client's Gizmo.jar is missing, supply -PackageRoot only after checking that client's
+installation history and saved preferences; an existing jar's package cannot be overridden.
 Changing PackageRoot changes the Java preferences store and serialized report class names;
 never choose a package for an existing installation without inspecting its installed jar.
 
@@ -71,6 +73,12 @@ names migrate with their saved values and selection. Detected activities select 
 profile through the same validation and saving path as a manual switch.
 Scan format's "Score/min" adds rates to the existing player rows. Leaving it off
 omits the rates; station timing and exports continue without printing another report.
+Woodhallow station timing reads the cached client scene's state and roundEndsAt deadline,
+using the client's server-clock adjustment. Settled final duty reports in the game log confirm
+nearby ends; chat messages remain the fallback when client timing is unavailable. Late chat
+enriches the existing round rather than creating a duplicate. Saved reports include timing_source,
+start_observed, client_deadline and game_log_confirmed_at when available. Joining mid-round
+without a known start leaves rates unavailable rather than inventing a complete duration.
 The values in Options > Voyage records are editable. Press Enter, leave the box or use
 Save settings to save. Clear a value to restore its downloaded record. Bold values were
 entered manually and are tracked in the Data folder's manual-records.json across restarts.
@@ -86,6 +94,10 @@ results until returning to the ship, with five seconds for the final report to s
 do not repeat those alerts. Automatic output contains record alerts, not an entry summary.
 Identical record alerts print once per session. A new record prints only the JSON list Puzzle
 Practice reads; the full message stays on Options > Voyage records > Copy claims.
+"Play sound for new records" in Voyage records is on by default and can be turned off independently.
+It uses Gizmo's existing sound player and volume; ties and rescans stay quiet.
+Forage alerts with a pirate showing only tier-3 chests start with "Check DC Only:" (Den) or
+"Check CC Only:" (CI). Verify whether these are valid records. The caveat is also saved with claims.
 Claims can be excluded through Remove claims: select results that do not meet the rules and click
 Remove selected claims. They stay out of future alerts and copied claims, including after a
 restart or rescan. Show removed claims lets you restore selected results. Other runs in the
@@ -100,6 +112,16 @@ forecast; the scanned moon counts and raw scores stay unchanged.
 Den entry records are checked after each forage scan against the running chest and score totals,
 as soon as the chat identifies the full crew and completed station period. Rescans replace that
 period's loot. Returning cargo still checks the final total without needing Score All or a booty export.
+These are Overall entry records, distinct from single-forage and TH DR records. Live totals are
+the forage scans so far, so their chest breakdown can be incomplete. Final checks count both
+chests taken aboard and chests abandoned because the hold is full, including combined chat messages,
+after five seconds without another chest line. These are earned totals, including TH loot.
+Final cargo replaces an earlier
+breakdown even when the dire-chest record value is unchanged; corrected claim JSON prints once.
+Scanned contributions must match all three earned tiers; Den contributions include Forage and TH.
+Booty exports keep retained cargo and hold-full losses separate. Per-entry evidence adds
+chests_abandoned_hold_full and chests_earned when any chests were abandoned; chests_taken_aboard
+continues to mean only the retained cargo.
 Lair entry checks still require all frays and matching three-tier haul evidence. Dnav and carpentry stay live.
 
 Options > Scan & output:
@@ -148,6 +170,7 @@ fields appear only with Dnav strategies enabled. Copy as /ve appears with Auto-c
 the chest total prompt and text-copy folder appear
 with booty export. Hiding these controls preserves their saved values.
 The chest total prompt asks for the total small, medium and large counts for the whole division.
+Puzzle Pirates stays clickable while the prompt is open, so you can move around to check the counts.
 Their sum must match the opened chests, and each size must cover its logged cargo. Missing amounts
 are calculated automatically. JSON arrays use largest-to-smallest order: additional_chests
 stores the calculated additions and total_chests_taken_aboard stores the entered totals.

@@ -62,16 +62,19 @@ public final class ChatLog {
 		public Long myCut;
 	}
 
-	/** A voyage within the division. Tiers are ordered from largest chest to smallest. */
+	/** A voyage within the division. Retained and abandoned tiers run from largest chest to smallest. */
 	static final class Run {
 		String voyage;
 		LocalDateTime arrivedAt;
 		final int[] tiers = new int[3];
+		/** Hold-full losses stay separate from retained cargo; both count toward voyage records. */
+		final int[] abandonedTiers = new int[3];
 		int crewSize;
 		final TreeSet<String> pirates = new TreeSet<>();
 		private boolean returned;
-		/** The activity is over (no more duty reports), and its chests are all aboard. See observe. */
+		/** The activity is over (no more duty reports), and return-cargo messages have begun. See observe. */
 		private boolean over, finished, lost;
+		private long cargoAt;
 		/** When the crew last won a fray (ms): Cursed Isles loads each forage's chests right after one. */
 		private long wonAt = Long.MIN_VALUE / 2;
 
@@ -83,6 +86,13 @@ public final class ChatLog {
 		boolean returned() { return returned; }
 		boolean over() { return over; }
 		boolean finished() { return finished; }
+		boolean cargoSettled(long now) { return finished && now - cargoAt >= RunRecordAlerts.SETTLE_MS; }
+
+		int[] recordTiers() {
+			int[] total = tiers.clone();
+			for (int tier = 0; tier < total.length; tier++) total[tier] += abandonedTiers[tier];
+			return total;
+		}
 
 		Run copy() {
 			Run copy = new Run();
@@ -91,10 +101,12 @@ public final class ChatLog {
 			copy.crewSize = crewSize;
 			copy.pirates.addAll(pirates);
 			System.arraycopy(tiers, 0, copy.tiers, 0, tiers.length);
+			System.arraycopy(abandonedTiers, 0, copy.abandonedTiers, 0, abandonedTiers.length);
 			copy.returned = returned;
 			copy.over = over;
 			copy.finished = finished;
 			copy.lost = lost;
+			copy.cargoAt = cargoAt;
 			copy.wonAt = wonAt;
 			return copy;
 		}
@@ -108,8 +120,9 @@ public final class ChatLog {
 		void observe(String message, long now) {
 			observeCrew(message);
 			// The chat log wraps a long winners list onto lines Gizmo doesn't read, so don't need the full stop.
-			if (message.startsWith("Game over.  Winners: ")) {
-				for (String name : message.substring(21).split(","))
+			Matcher winners = FRAY_RESULT.matcher(message);
+			if (winners.matches()) {
+				for (String name : winners.group(1).split(","))
 					if (PIRATE_NAME.matcher(name.trim().replaceAll("\\.$", "")).matches()) { wonAt = now; break; }
 				return;
 			}
@@ -121,11 +134,13 @@ public final class ChatLog {
 				over = true;
 				return;
 			}
-			Matcher taken = TAKEN_ABOARD.matcher(message);
-			if (!taken.matches()) return;
-			Cargo cargo = namedCargo(taken.group(2));
+			CargoMessage receipt = cargoMessage(message);
+			if (receipt == null) return;
+			Cargo cargo = namedCargo(receipt.item());
 			if (cargo != null && cargo.voyage().equals(voyage)) {
-				tiers[cargo.tier()] += parseInt(taken.group(1));
+				tiers[cargo.tier()] += receipt.taken();
+				abandonedTiers[cargo.tier()] += receipt.abandoned();
+				cargoAt = now;
 				returned = true;
 				if (!"cursedIsles".equals(voyage) || lost || now - wonAt > 5_000) over = finished = true;
 			}
@@ -157,14 +172,16 @@ public final class ChatLog {
 
 	private static final Pattern DATE = Pattern.compile("^=+ (\\d{4})/(\\d{1,2})/(\\d{1,2}) =+$");
 	private static final Pattern LINE = Pattern.compile("^\\[(\\d{1,2}):(\\d{2}):(\\d{2})\\] (.*)$");
-	private static final Pattern FRAY_WINNERS = Pattern.compile("^Game over\\.\\s+Winners: (.+)\\.$");
+	private static final Pattern FRAY_RESULT = Pattern.compile("^Game over\\.\\s+Winners?: (.+)$");
+	private static final Pattern FRAY_WINNERS = Pattern.compile("^Game over\\.\\s+Winners?: (.+)\\.$");
 	private static final Pattern PIRATE_NAME = Pattern.compile("[\\w'-]+");
 
 	private static boolean crewEvidence(String message) {
 		return FRAY_WINNERS.matcher(message).matches() || StationClock.SURVIVORS.matcher(message).matches();
 	}
 
-	private static final Pattern TAKEN_ABOARD = Pattern.compile("^Ye have taken aboard ([\\d,]+) (.+)!$");
+	private static final Pattern TAKEN_ABOARD = Pattern.compile(
+			"^Ye have taken aboard ([\\d,]+) (.+?)!(?:\\s+([\\d,]+) (?:was|were) abandoned as the booty is full!)?$");
 	private static final Pattern ABANDONED = Pattern.compile("^Ye abandoned ([\\d,]+) (.+?) as the booty is full!$");
 	private static final Pattern CREW_OPENS = Pattern.compile(
 			"^The crew opens ([\\d,]+) chests? and finds (no|[\\d,]+) items? and ([\\d,]+) pieces? of eight\\.");
@@ -194,6 +211,16 @@ public final class ChatLog {
 	}
 
 	private record Cargo(String voyage, int tier) { }
+	private record CargoMessage(String item, int taken, int abandoned) { }
+
+	/** Both current combined messages and the older separate hold-full message. */
+	private static CargoMessage cargoMessage(String message) {
+		Matcher taken = TAKEN_ABOARD.matcher(message);
+		if (taken.matches()) return new CargoMessage(taken.group(2), parseInt(taken.group(1)),
+				taken.group(3) == null ? 0 : parseInt(taken.group(3)));
+		Matcher abandoned = ABANDONED.matcher(message);
+		return abandoned.matches() ? new CargoMessage(abandoned.group(2), 0, parseInt(abandoned.group(1))) : null;
+	}
 
 	static int chestTier(String name) {
 		Cargo cargo = namedCargo(name);
@@ -213,16 +240,17 @@ public final class ChatLog {
 	}
 
 	static int[] lairHaul(String message) {
-		Matcher match = TAKEN_ABOARD.matcher(message);
-		if (!match.matches()) return null;
-		Cargo cargo = namedCargo(match.group(2));
+		CargoMessage receipt = cargoMessage(message);
+		if (receipt == null) return null;
+		Cargo cargo = namedCargo(receipt.item());
 		if (cargo == null || !"vampireLairs".equals(cargo.voyage())) return null;
 		int[] tiers = new int[3];
-		tiers[cargo.tier()] = parseInt(match.group(1));
+		tiers[cargo.tier()] = receipt.taken() + receipt.abandoned();
 		return tiers;
 	}
 
-	private static Run recordCargo(Segment segment, Run run, String item, int count) {
+	private static Run recordCargo(Segment segment, Run run, CargoMessage receipt) {
+		String item = receipt.item();
 		Cargo cargo = namedCargo(item);
 		if (cargo != null) {
 			if (run == null || !cargo.voyage().equals(run.voyage)) {
@@ -230,13 +258,16 @@ public final class ChatLog {
 				run.voyage = cargo.voyage();
 				segment.runs.add(run);
 			}
-			run.tiers[cargo.tier()] += count;
+			run.tiers[cargo.tier()] += receipt.taken();
+			run.abandonedTiers[cargo.tier()] += receipt.abandoned();
 			run.returned = true;
 		} else if (run != null) {
 			String name = item.toLowerCase(Locale.ROOT);
-			if (name.contains("_large_")) run.tiers[0] += count;
-			else if (name.contains("_medium_")) run.tiers[1] += count;
-			else if (name.contains("_small_")) run.tiers[2] += count;
+			int tier = name.contains("_large_") ? 0 : name.contains("_medium_") ? 1 : name.contains("_small_") ? 2 : -1;
+			if (tier >= 0) {
+				run.tiers[tier] += receipt.taken();
+				run.abandonedTiers[tier] += receipt.abandoned();
+			}
 			run.returned = true;
 		}
 		return run;
@@ -478,12 +509,11 @@ public final class ChatLog {
 			if (!BOOTY_LINE.matcher(l.text).find() && !crewEvidence(l.text)) continue;
 			s.lines.add(l);
 			Matcher m;
-			if ((m = TAKEN_ABOARD.matcher(l.text)).matches()) {
-				int n = parseInt(m.group(1));
-				s.takenAboard.merge(m.group(2), n, Integer::sum);
-				run = recordCargo(s, run, m.group(2), n);
-			} else if ((m = ABANDONED.matcher(l.text)).matches()) {
-				s.abandoned.merge(m.group(2), parseInt(m.group(1)), Integer::sum);
+			CargoMessage receipt = cargoMessage(l.text);
+			if (receipt != null) {
+				if (l.text.startsWith("Ye have taken aboard ")) s.takenAboard.merge(receipt.item(), receipt.taken(), Integer::sum);
+				if (receipt.abandoned() > 0) s.abandoned.merge(receipt.item(), receipt.abandoned(), Integer::sum);
+				run = recordCargo(s, run, receipt);
 			} else if ((m = RECLAIMED.matcher(l.text)).matches()) {
 				s.reclaimed.merge(m.group(2), parseInt(m.group(1)), Integer::sum);
 				// One lost fray per burst of "reclaimed" lines (they share a time); "The defeat cost ye" is the

@@ -14,6 +14,52 @@ class VoyageCrewTest {
 	@TempDir Path folder;
 
 	@Test
+	void singularAndPluralResultsRecoverEveryVoyageAndCrewSizeWithoutEarlierBattleRecipients() throws Exception {
+		String[][] voyages = {
+				{"woodhallow", StationClock.ARRIVAL, "dire chests"},
+				{"cursedIsles", "Ye land on the island, but an angry mob of its inhabitants stands between ye and yer rightful plunderin'!", "cursed chests"},
+				{"vampireLairs", "Welcome to the vampire sanctum.", "immortal chests"}};
+		for (String[] voyage : voyages) for (int size = 1; size <= VoyageRecords.maxSentCrew(voyage[0]); size++) {
+			List<String> names = java.util.stream.IntStream.range(0, size).mapToObj(n -> "Pirate" + n).sorted().toList();
+			String result = "Game over.  " + (size == 1 ? "Winner: " : "Winners: ") + String.join(", ", names) + ".";
+			String standing = size + " o' " + size + " still standin'! To yer stations!";
+			String cargo = "Ye have taken aboard 5 " + voyage[2] + "!";
+			var saved = parse("[11:59:00] Game over.  Winners: Earlier, Other.\n"
+					+ "[12:00:00] " + voyage[1] + "\n[12:02:00] " + result + "\n"
+					+ (voyage[0].equals("woodhallow") ? "[12:02:00] " + standing + "\n" : "")
+					+ "[12:10:00] " + cargo + "\n[12:11:00] The crew opens 5 chests and finds 1 item and 100 pieces of eight.\n").runs.get(0);
+			var clock = new StationClock();
+			clock.message("Game over.  Winners: Earlier, Other.", 500);
+			clock.message(voyage[1], 1_000);
+			clock.message(result, 2_000);
+			if (voyage[0].equals("woodhallow")) clock.message(standing, 2_000);
+			assertEquals(names, clock.recordEntry(1_000).recordCrew(), voyage[0] + "/" + size + " live");
+			assertEquals(names, saved.recordCrew(), voyage[0] + "/" + size + " saved");
+			Path claims = Files.createDirectory(folder.resolve(voyage[0] + size));
+			Files.writeString(claims.resolve(VoyageRecords.RECORDS), "[{\"voyage\":\"" + voyage[0]
+					+ "\",\"ocean\":\"emerald\",\"crewSize\":" + size + ",\"kind\":\"chests\",\"value\":1}]");
+			var records = new VoyageRecords(claims);
+			assertFalse(records.check(saved, "emerald", Map.of()).isEmpty());
+			assertTrue(records.claimData().contains("\"crewSize\":" + size + ","));
+			assertFalse(records.claimData().contains("Earlier"));
+		}
+	}
+
+	@Test
+	void singularCursedIslesWinKeepsImmediateCargoFromEndingTheEntry() {
+		for (String result : List.of("Game over.  Winner: Alice.", "Game over. Winner: Alice.",
+				"Game over.  Winners: Alice, Bob.", "Game over.  Winners: Alice, Bob,")) {
+			var run = new ChatLog.Run();
+			run.voyage = "cursedIsles";
+			run.observe(result, 1_000);
+			run.observe("Ye have taken aboard 5 cursed chests!", 1_000);
+			assertFalse(run.over(), result);
+			run.observe("Ye have taken aboard 2 cursed chests!", 20_000);
+			assertTrue(run.finished(), result);
+		}
+	}
+
+	@Test
 	void sevenPirateRunCannotClaimEightPirateRecordsFromItsBootyRecipients() throws Exception {
 		var division = new BootyDivision();
 		division.chat = parse("""

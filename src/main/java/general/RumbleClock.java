@@ -57,6 +57,8 @@ public final class RumbleClock {
 	private volatile long ciReportAt, finalReportAt;
 	private volatile long ciAutoScanEnd;
 	private long stopAskedAt, pendingReportAt;
+	private volatile java.util.function.LongConsumer finalReportListener = unused -> { };
+	void setFinalReportListener(java.util.function.LongConsumer listener) { finalReportListener = listener; }
 
 	/** When the client last showed a Cursed Isles forage period's duty report (game log time), 0 if none. */
 	public long lastCiReport() { return ciReportAt; }
@@ -74,6 +76,7 @@ public final class RumbleClock {
 		if (pendingReportAt != 0 && now - pendingReportAt >= NO_NEW_GAME_MS) {
 			finalReportAt = pendingReportAt;
 			pendingReportAt = 0;
+			if (RecordChecker.DEN.equals(scene.activity(finalReportAt))) finalReportListener.accept(finalReportAt);
 		}
 	}
 

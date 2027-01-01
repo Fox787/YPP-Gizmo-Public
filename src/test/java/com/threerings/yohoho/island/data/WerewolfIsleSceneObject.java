@@ -4,6 +4,9 @@ package com.threerings.yohoho.island.data;
 public class WerewolfIsleSceneObject extends com.threerings.whirled.data.SceneObject {
 	public int packWerewolves;
 	public boolean fraying;
+	public int round = -1;
+	public long roundEndsAt;
+	public boolean forageEnabled, exploring;
 	public final java.util.List<Occupant> occupantInfo = new java.util.ArrayList<>();
 	public static class Occupant {
 		public String username;

@@ -419,6 +419,11 @@ public final class VoyageRecords {
 		return c != null ? c.substring(0, 1).toLowerCase() + c.substring(1) : describe(voyage, kind) + ", one pirate";
 	}
 
+	private static String recordActivity(String voyage, String kind) {
+		if (!CHESTS.equals(kind) && !SCORE.equals(kind)) return "";
+		return "woodhallow".equals(voyage) ? "Overall entry " : "Entry ";
+	}
+
 	/** Puzzle Practice's MAX_SENT_CREW: bigger crews are too rare to keep records for. */
 	static int maxSentCrew(String voyage) {
 		return "cursedIsles".equals(voyage) ? 7 : 12;
@@ -454,39 +459,67 @@ public final class VoyageRecords {
 	synchronized String compare(String voyage, String ocean, int crewSize, String kind, int value,
 	                            String time, List<String> pirates, int[] loot, Map<String, int[]> pirateLoot,
 	                            List<Integer> suppliedScores) {
+		return compare(voyage, ocean, crewSize, kind, value, time, pirates, loot, pirateLoot, suppliedScores, false);
+	}
+
+	private synchronized String compare(String voyage, String ocean, int crewSize, String kind, int value,
+	                                    String time, List<String> pirates, int[] loot, Map<String, int[]> pirateLoot,
+	                                    List<Integer> suppliedScores, boolean reviewForage) {
 		if (voyage == null || ocean == null || !supportedCrewSize(voyage, crewSize) || value <= 0 || size() == 0) return "";
 		if ((TH_CHESTS.equals(kind) || TH_SCORE.equals(kind))
 				&& (!"woodhallow".equals(voyage) || crewSize > maxSentCrew(voyage))) return "";
 		if (removedClaims.containsKey(claimId(voyage, ocean, crewSize, kind, value, time, pirates))) return "";
-		String what = voyageName(voyage) + ", " + (crewSize > 0 ? crewSize + " pirates, " + describe(voyage, kind)
-				: (pirates != null && pirates.size() == 1 ? pirates.get(0) + ", " : "") + describe(voyage, kind, 0));
+		String what = voyageName(voyage) + ", " + (crewSize > 0 ? crewSize + " pirates, " + recordActivity(voyage, kind) + describe(voyage, kind)
+				: (pirates != null && pirates.size() == 1 ? pirates.get(0) + ", " : "") + recordActivity(voyage, kind) + describe(voyage, kind, 0));
 		Record r = get(voyage, ocean, crewSize, kind);
 		// The short line to paste to the crew: they know the voyage and who's aboard.
 		String who = crewSize == 0 && pirates != null && pirates.size() == 1 ? pirates.get(0) : "We";
-		String record = (crewSize > 0 ? crewSize + "-pirate " : "") + "record for "
+		String record = (crewSize > 0 ? crewSize + "-pirate " : "") + recordActivity(voyage, kind) + "record for "
 				+ (crewSize > 0 ? describe(voyage, kind) : describe(voyage, kind, 0).replaceFirst(",? one pirate$", "")) + ": " + value;
-		String line;
+		String review = forageKind(kind) && (reviewForage || topTierOnly(loot)
+				|| pirateLoot.values().stream().anyMatch(VoyageRecords::topTierOnly)) ? forageReview(voyage) : "";
+		String line, shipLine;
 		if (r == null) {
 			line = String.format("New record? %s: %d (there is no %s record yet, so this would be the first)", what, value,
 					crewSize > 0 ? crewSize + "-pirate" : "one-pirate");
-			shipLines.put(line, who + " set the first " + record);
+			shipLine = who + " set the first " + record;
 		}
 		else if (r.value <= 0 && r.valueText != null && !r.valueText.trim().matches("\\d+")) return "";
 		else if (value > r.value) {
 			line = String.format("New record! %s: %d beats %d (%s, %s)", what, value, r.value, r.date, String.join(", ", r.pirates));
-			shipLines.put(line, who + " beat the " + record + " (beats " + r.value + ")");
+			shipLine = who + " beat the " + record + " (beats " + r.value + ")";
 		}
 		else if (value == r.value) {
 			line = String.format("Record tied: %s: %d (%s, %s)", what, value, r.date, String.join(", ", r.pirates));
-			shipLines.put(line, who + " tied the " + record);
-			return line;
+			shipLine = who + " tied the " + record;
 		}
 		else return "";
-		if (crewSize <= maxSentCrew(voyage)) {
+		line = review + line;
+		shipLines.put(line, review + shipLine);
+		if ((r == null || value > r.value) && crewSize <= maxSentCrew(voyage)) {
 			List<Integer> scores = suppliedScores != null ? suppliedScores
 					: contributions(voyage, crewSize, kind, value, pirates, pirateLoot);
-			addClaim(voyage, ocean.toLowerCase(Locale.ROOT), crewSize, kind, value, time, pirates, loot, scores);
+			addClaim(voyage, ocean.toLowerCase(Locale.ROOT), crewSize, kind, value, time, pirates, loot, scores, review);
 		}
+		return line;
+	}
+
+	static boolean topTierOnly(int[] loot) {
+		return loot != null && loot.length == 3 && loot[0] > 0 && loot[1] == 0 && loot[2] == 0;
+	}
+
+	private static boolean forageKind(String kind) {
+		return CHESTS.equals(kind) || SCORE.equals(kind) || DR_CHESTS.equals(kind) || DR_SCORE.equals(kind);
+	}
+
+	private static String forageReview(String voyage) {
+		return "woodhallow".equals(voyage) ? "Check DC Only: " : "cursedIsles".equals(voyage) ? "Check CC Only: " : "";
+	}
+
+	/** Classify alerts even when a review caveat precedes the usual text. */
+	static String alertBody(String line) {
+		for (String prefix : new String[]{"Check DC Only: ", "Check CC Only: "})
+			if (line.startsWith(prefix)) return line.substring(prefix.length());
 		return line;
 	}
 
@@ -514,15 +547,20 @@ public final class VoyageRecords {
 
 	/** One run's chests and score, using its combat crew rather than the division's recipients. */
 	String check(ChatLog.Run run, String ocean, Map<String, int[]> pirateLoot) {
+		return check(run, ocean, pirateLoot, false);
+	}
+
+	String check(ChatLog.Run run, String ocean, Map<String, int[]> pirateLoot, boolean reviewForage) {
 		if (run == null || run.voyage == null) return "";
 		List<String> pirates = run.recordCrew();
 		if (pirates.isEmpty() || !pirates.containsAll(pirateLoot.keySet())) return "";
 		int crewSize = pirates.size();
 		String time = run.arrivedAt == null ? null : run.arrivedAt.toString();
+		int[] tiers = run.recordTiers();
 		StringBuilder sb = new StringBuilder();
 		for (String kind : new String[]{CHESTS, SCORE}) {
-			String l = compare(run.voyage, ocean, crewSize, kind, kind.equals(CHESTS) ? run.tiers[0] : lootScore(run.voyage, run.tiers),
-					time, pirates, run.tiers, pirateLoot);
+			String l = compare(run.voyage, ocean, crewSize, kind, kind.equals(CHESTS) ? tiers[0] : lootScore(run.voyage, tiers),
+					time, pirates, tiers, pirateLoot, null, reviewForage);
 			if (!l.isEmpty()) sb.append(sb.length() > 0 ? "\n" : "").append(l);
 		}
 		return sb.toString();
@@ -539,7 +577,7 @@ public final class VoyageRecords {
 	}
 
 	private void addClaim(String voyage, String ocean, int crewSize, String kind, int value, String time,
-	                      List<String> pirates, int[] loot, List<Integer> scores) {
+	                      List<String> pirates, int[] loot, List<Integer> scores, String review) {
 		StringBuilder p = new StringBuilder("[");
 		if (pirates != null) for (String n : pirates) p.append(p.length() > 1 ? "," : "").append(q(n));
 		p.append("]");
@@ -547,7 +585,8 @@ public final class VoyageRecords {
 		String category = categoryFor(voyage, kind, crewSize);
 		String line = String.format("{\"voyage\":%s,\"ocean\":%s,\"crewSize\":%d,\"kind\":%s,%s\"value\":%d,\"date\":%s,\"time\":%s,\"pirates\":%s,\"loot\":[%d,%d,%d]%s}",
 				q(voyage), q(ocean), crewSize, q(kind), category == null ? "" : "\"category\":" + q(category) + ",",
-				value, q(date), q(time), p, loot[0], loot[1], loot[2], scoresField(scores));
+				value, q(date), q(time), p, loot[0], loot[1], loot[2], scoresField(scores)
+						+ (review.isEmpty() ? "" : ",\"recordReview\":" + q(review.trim())));
 		try {
 			Path f = claimsFile();
 			GameLog.requireOutputPath(f);
@@ -579,7 +618,7 @@ public final class VoyageRecords {
 	 * The message to send: one numbered line per record still beaten (against the latest records
 	 * downloaded), then "Data for the records:" and the same records as a JSON list in Puzzle Practice's
 	 * records.json format (category, crewSize only for per-crew categories, numeric value, pirates with
-	 * pirateScores biggest first, loot). Null if none. Only the best claim for each record is sent.
+	 * pirateScores biggest first, loot in small-medium-large order). Null if none. Only the best claim for each record is sent.
 	 */
 	public synchronized String claimMessage() {
 		Claims claims = claims();
@@ -599,9 +638,27 @@ public final class VoyageRecords {
 
 	private record Claims(int count, String text, String data) { }
 	record Claim(Record record, String json, Record known) {
+		String review() {
+			Matcher matcher = STR.matcher(json);
+			while (matcher.find())
+				if ("recordReview".equals(matcher.group(1))) return matcher.group(2);
+			return "";
+		}
+
+		Claim withReview(String review) {
+			if (review.isEmpty() || !review().isEmpty()) return this;
+			return new Claim(record, json.substring(0, json.length() - 1)
+					+ ",\"recordReview\":" + q(review) + "}", known);
+		}
+
 		String time() {
 			Matcher matcher = TIME.matcher(json);
 			return matcher.find() ? matcher.group(1) : null;
+		}
+
+		String lootField() {
+			Matcher matcher = LOOT.matcher(json);
+			return matcher.find() ? matcher.group() : null;
 		}
 	}
 
@@ -639,7 +696,12 @@ public final class VoyageRecords {
 			if (removedClaims.containsKey(claimId(claim))
 					|| claim.known() != null && claim.record().value <= claim.known().value) continue;
 			Claim previous = pending.get(claimId(claim));
-			if (previous == null || !claim.record().pirateScores.isEmpty()) pending.put(claimId(claim), claim);
+			Claim enriched = previous == null || !claim.record().pirateScores.isEmpty()
+					|| !java.util.Objects.equals(claim.lootField(), previous.lootField()) ? claim : previous;
+			// New cargo totals replace a scan's incomplete breakdown even when the record value is unchanged.
+			// Preserve earlier contributions only while their loot snapshot still matches, and retain review caveats.
+			String review = !claim.review().isEmpty() ? claim.review() : previous == null ? "" : previous.review();
+			pending.put(claimId(claim), enriched.withReview(review));
 		}
 		return List.copyOf(pending.values());
 	}
@@ -688,8 +750,8 @@ public final class VoyageRecords {
 			boolean anyLoot = loot != null && loot[0] + loot[1] + loot[2] > 0;
 			String ocean = c.ocean.substring(0, 1).toUpperCase() + c.ocean.substring(1);
 			String category = categoryFor(c.voyage, c.kind, c.crewSize);
-			String what = category != null ? (c.crewSize > 0 ? c.crewSize + " pirates, " : "") + category
-					: (c.crewSize > 0 ? c.crewSize + " pirates, " + describe(c.voyage, c.kind) : describe(c.voyage, c.kind, 0));
+			String what = (c.crewSize > 0 ? c.crewSize + " pirates, " : "") + recordActivity(c.voyage, c.kind)
+					+ (category != null ? category : describe(c.voyage, c.kind, c.crewSize));
 			// Pirates in the order Puzzle Practice wants: biggest share first (the order as found when there are no shares).
 			List<Integer> order = new ArrayList<>();
 			for (int k = 0; k < c.pirates.size(); k++) order.add(k);
@@ -703,11 +765,12 @@ public final class VoyageRecords {
 			StringBuilder crew = new StringBuilder();
 			for (int k = 0; k < names.size(); k++)
 				crew.append(k > 0 ? ", " : "").append(names.get(k)).append(shares.isEmpty() || names.size() == 1 ? "" : " (" + shares.get(k) + ")");
-			text.append(String.format("%d. %s (%s), %s: %d (%s) on %s.%s %s: %s\n",
-					++i, voyageName(c.voyage), ocean, what, c.value,
+			String review = claim.review();
+			text.append(String.format("%d. %s%s (%s), %s: %d (%s) on %s.%s %s: %s\n",
+					++i, review.isEmpty() ? "" : review + " ", voyageName(c.voyage), ocean, what, c.value,
 					known == null ? "no record for this crew size yet" : "beats " + known.value,
 					time != null ? time : c.date != null ? c.date : "an unknown date",
-					anyLoot ? " Loot " + loot[0] + "/" + loot[1] + "/" + loot[2] + "." : "",
+					anyLoot ? " Loot " + loot[2] + "/" + loot[1] + "/" + loot[0] + "." : "",
 					c.crewSize > 0 ? "Crew" : "Pirate", names.isEmpty() ? "not in the log" : crew));
 			StringBuilder ps = new StringBuilder("[");
 			for (String n : names) ps.append(ps.length() > 1 ? "," : "").append(q(n));
@@ -718,7 +781,9 @@ public final class VoyageRecords {
 					c.crewSize > 0 ? "\"crewSize\":" + c.crewSize + "," : "", c.value,
 					c.date != null ? ",\"date\":" + q(c.date) : "", time != null ? ",\"time\":" + q(time) : "", ps,
 					shares.isEmpty() || c.crewSize == 0 ? "" : ",\"pirateScores\":" + shares.toString().replace(" ", ""),
-					anyLoot ? ",\"loot\":[" + loot[0] + "," + loot[1] + "," + loot[2] + "]" : ""));
+					// Stored tiers are large-to-small; submissions use increasing chest size.
+					(anyLoot ? ",\"loot\":[" + loot[2] + "," + loot[1] + "," + loot[0] + "],\"lootOrder\":\"small-medium-large\"" : "")
+							+ (review.isEmpty() ? "" : ",\"recordReview\":" + q(review))));
 		}
 		data.append("]");
 		return new Claims(i, text.toString(), data.toString());

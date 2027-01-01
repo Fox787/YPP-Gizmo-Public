@@ -18,8 +18,9 @@ final class RunRecordAlerts {
 	private final Map<Category, Result> best = new LinkedHashMap<>();
 	private final Map<Category, Integer> announced = new LinkedHashMap<>();
 	private final Map<Benchmark, Integer> beforeRun = new LinkedHashMap<>();
-	/** One snapshot per completed Den station period; rescans replace it rather than adding loot twice. */
+	/** One snapshot per completed forage; rescans replace it rather than adding loot twice. */
 	private final Map<Long, Map<String, int[]>> denForages = new LinkedHashMap<>();
+	private boolean unassignedTopTierOnly;
 	private long denRevision, checkedDenRevision = -1;
 	private List<String> checkedDenCrew = List.of();
 	private long ended;
@@ -69,8 +70,11 @@ final class RunRecordAlerts {
 	}
 
 	void denForage(StationClock.Period period, Map<String, int[]> shares) {
-		if (!"woodhallow".equals(run.voyage) || run.arrival <= 0 || period == null
-				|| !period.closed() || period.start < run.arrival) return;
+		if (!"woodhallow".equals(run.voyage) && !"cursedIsles".equals(run.voyage)) return;
+		if (run.arrival <= 0 || period == null || !period.closed() || period.start < run.arrival) {
+			unassignedTopTierOnly |= shares.values().stream().anyMatch(VoyageRecords::topTierOnly);
+			return;
+		}
 		Map<String, int[]> copy = new LinkedHashMap<>();
 		shares.forEach((pirate, tiers) -> copy.put(pirate, tiers.clone()));
 		Map<String, int[]> previous = denForages.get(period.start);
@@ -78,6 +82,11 @@ final class RunRecordAlerts {
 				.allMatch(share -> java.util.Arrays.equals(share.getValue(), copy.get(share.getKey())))) return;
 		denForages.put(period.start, copy);
 		denRevision++;
+	}
+
+	boolean needsForageReview() {
+		return unassignedTopTierOnly || denForages.values().stream()
+				.flatMap(shares -> shares.values().stream()).anyMatch(VoyageRecords::topTierOnly);
 	}
 
 	/** Entry records can be beaten during the Den, while the report is still available to screenshot. */
@@ -97,7 +106,7 @@ final class RunRecordAlerts {
 				total.tiers[tier] += tiers[tier];
 			}
 		}));
-		return List.of(records.check(total, run.ocean, shares).split("\n"));
+		return List.of(records.check(total, run.ocean, shares, needsForageReview()).split("\n"));
 	}
 
 	void end(long at) { if (ended == 0) ended = at; }
