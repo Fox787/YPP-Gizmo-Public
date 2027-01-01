@@ -2,6 +2,8 @@
 param(
     [Parameter(Mandatory = $true)][string]$AppDirectory,
     [string]$Jdk = $(if ($env:JAVA_HOME) { $env:JAVA_HOME } else { 'C:\Program Files\Java\jdk-17' }),
+    [ValidatePattern('^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$')]
+    [string]$PackageRoot,
     [switch]$SkipBuild
 )
 $ErrorActionPreference = 'Stop'
@@ -23,8 +25,12 @@ function Get-GizmoPackage([string]$JarPath) {
 $root = (Resolve-Path -LiteralPath $PSScriptRoot).Path
 $app = (Resolve-Path -LiteralPath $AppDirectory).Path
 $installedJar = Join-Path $app 'Gizmo.jar'
-if (!(Test-Path -LiteralPath (Join-Path $app 'getdown.txt')) -or !(Test-Path -LiteralPath $installedJar)) {
-    throw 'Choose an existing Puzzle Pirates app folder containing Gizmo.jar and getdown.txt.'
+if (!(Test-Path -LiteralPath (Join-Path $app 'getdown.txt'))) {
+    throw 'Choose an existing Puzzle Pirates app folder containing getdown.txt.'
+}
+$hasInstalledJar = Test-Path -LiteralPath $installedJar
+if (!$hasInstalledJar -and [string]::IsNullOrWhiteSpace($PackageRoot)) {
+    throw 'Gizmo.jar is missing. Supply -PackageRoot only after verifying the package from this client''s installation history and saved preferences.'
 }
 $running = Get-CimInstance Win32_Process | Where-Object {
     $_.Name -match '^javaw?\.exe$' -and $_.CommandLine -and
@@ -32,7 +38,13 @@ $running = Get-CimInstance Win32_Process | Where-Object {
 }
 if ($running) { throw 'Close this Puzzle Pirates client before installing so its jars and saved settings are not in use.' }
 
-$packageRoot = Get-GizmoPackage $installedJar
+if ($hasInstalledJar) {
+    $installedPackage = Get-GizmoPackage $installedJar
+    if ($PackageRoot -and $PackageRoot -cne $installedPackage) {
+        throw "Package mismatch: this client uses '$installedPackage'. Nothing installed."
+    }
+    $PackageRoot = $installedPackage
+}
 if (!$SkipBuild) {
     & (Join-Path $root 'build.ps1') -Jdk $Jdk -PackageRoot $packageRoot
 }

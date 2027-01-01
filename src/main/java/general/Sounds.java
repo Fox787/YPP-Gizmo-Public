@@ -19,6 +19,7 @@ import java.nio.file.StandardCopyOption;
  *   plank_swabbie.wav          the "plank swabbie" voice line
  *   purser_check.wav           the purser is checking a manifest: the game's own navy whistle
  *                              (media/yohoho/feedback/navy_whistle.ogg, converted to mono WAV)
+ *   record_beaten.wav          an original rising chime for new and beaten voyage records
  *
  * Gizmo runs inside the game's Java process, so a sound played here counts as the game's audio, and
  * Discord's "stream with sound" sends it to viewers. Discord captures the game's whole process tree, so
@@ -40,6 +41,8 @@ public final class Sounds {
 	public static final String LAIR_WARNING = THIRTY_SECONDS;
 	/** The purser's manifest check. For now the game's navy whistle; another sound can replace the file. */
 	public static final String PURSER = "purser_check.wav";
+	/** A short rising chime for a newly announced record. */
+	public static final String RECORD = "record_beaten.wav";
 
 	private Sounds() { }
 

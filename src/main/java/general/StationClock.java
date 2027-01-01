@@ -18,7 +18,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Woodhallow station periods from the live chat log, using the same boundary messages as
+ * Woodhallow station periods primarily from the live client state and server-adjusted deadline.
+ * Settled game-log duty reports confirm ends; the live chat log is the fallback, using the same boundary messages as
  * Thalassa's werewolves_performance:
  *   start  "N o' M still standin'! To yer stations!"  (or "... Plunder the lair!" for the lair)
  *   end    "The wolf-kin gather! 30 seconds!" / "The lair stirs! 30 seconds left to forage!" + 30 s,
@@ -37,6 +38,12 @@ public final class StationClock {
 		public long end;          // 0 while open
 		public int survivors, crew;
 		public boolean lair;
+		/** Client boundaries take priority; start remains a stable identity when chat catches up. */
+		public String timingSource = "chat";
+		public int clientRound = -1;
+		public boolean startObserved = true;
+		public long clientDeadline, clientObservedAt, chatStart, gameLogConfirmedAt;
+		private boolean clientClosed;
 
 		public boolean closed() { return end > 0; }
 	}
@@ -62,6 +69,87 @@ public final class StationClock {
 	private String pirate;
 	private ChatLog.Merge merge = new ChatLog.Merge();
 	private LocalDateTime latest;
+	private Object timingScene;
+	private int timingRound = -1;
+	private boolean timingExploring, timingActive;
+	private long timingSeenAt, timingStartedAt;
+	private boolean timingStartObserved;
+	private Period timingPeriod;
+	private static final long CLIENT_STALE_MS = 2_000, MATCH_MS = 15_000;
+
+	/** One cheap scene snapshot. The supplied deadline has already been converted to local time. */
+	synchronized void clientState(Object scene, int round, boolean forageEnabled, boolean fraying,
+			boolean exploring, long deadline, long now) {
+		boolean active = forageEnabled && !fraying;
+		boolean sameScene = timingScene == scene;
+		boolean sameRound = sameScene && round == timingRound && exploring == timingExploring;
+		boolean continuous = sameScene && now >= timingSeenAt && now - timingSeenAt <= CLIENT_STALE_MS;
+		if (sameScene && timingActive && (!active || !sameRound) && timingPeriod != null) {
+			if (timingPeriod.end == 0 || now < timingPeriod.end) timingPeriod.end = now;
+			timingPeriod.clientClosed = true;
+		}
+		if (!sameRound || active && !timingActive && timingPeriod == null) {
+			timingStartedAt = now;
+			timingStartObserved = continuous;
+			if (!sameRound) timingPeriod = null;
+		}
+		timingScene = scene;
+		timingRound = round;
+		timingExploring = exploring;
+		timingActive = active;
+		timingSeenAt = now;
+		if (!active || round < 0 || deadline <= now || deadline - now > 6 * 60_000L) return;
+		if (timingPeriod == null) {
+			Period last = periods.isEmpty() ? null : periods.get(periods.size() - 1);
+			if (last != null && last.clientRound < 0 && now >= last.start
+					&& now <= expectedEnd(last) + 5_000) {
+				timingPeriod = last;
+				// Before client timing was available, chat may already have opened this round.
+				// Replace its rounded boundary only when we actually witnessed the state transition.
+				if (timingStartObserved && Math.abs(timingStartedAt - last.start) <= MATCH_MS)
+					last.start = timingStartedAt;
+			} else {
+				Period p = new Period();
+				p.start = timingStartedAt;
+				p.startObserved = timingStartObserved;
+				p.lair = round >= 6 && !exploring;
+				periods.add(p);
+				timingPeriod = p;
+				beginStations();
+				fraysDone = Math.max(fraysDone, round + 1);
+			}
+		}
+		Period p = timingPeriod;
+		// A stale active flag after an observed close must not reopen the same round.
+		if (p.clientClosed) return;
+		p.clientRound = round;
+		p.clientDeadline = p.end = deadline;
+		p.clientObservedAt = now;
+		p.timingSource = "client";
+		inDen = true;
+	}
+
+	private void beginStations() {
+		frayDeaths = 0;
+		elitesLeft = -1;
+		fraysDone++;
+		wolvesAtHalf = wolvesAtStart = wolvesLeft = -1;
+		wolvesChangedAt = 0;
+	}
+
+	/** A settled final report confirms a nearby end, never an arbitrary board completion or exit. */
+	synchronized void confirmGameLogEnd(long at) {
+		for (int i = periods.size() - 1; i >= 0; i--) {
+			Period p = periods.get(i);
+			if (at < p.start || Math.abs(at - expectedEnd(p)) > 5_000) continue;
+			p.gameLogConfirmedAt = at;
+			if (!"client".equals(p.timingSource)) {
+				p.end = at;
+				p.timingSource = "game_log";
+			}
+			return;
+		}
+	}
 
 	/** Tails the matched log family on the file thread and publishes small batches to the UI. */
 	void poll(List<Path> logs, String self) {
@@ -79,13 +167,14 @@ public final class StationClock {
 			}
 		}
 		if (changed) {
+			boolean samePirate = pirate == null || self.equals(pirate);
 			mainLog = main;
 			pirate = self;
 			tails.clear();
 			merge = new ChatLog.Merge();
 			latest = null;
 			synchronized (this) {
-				resetRun();
+				if (timingScene == null || !samePirate) resetRun();
 				ownChat.clear();
 				clearArrival();
 				lairEntries.clear();
@@ -185,6 +274,11 @@ public final class StationClock {
 		crew = fraysDone = frayDeaths = 0;
 		wolvesAtHalf = wolvesAtStart = elitesLeft = wolvesLeft = -1;
 		wolvesChangedAt = lastWolfClearedAt = thirtySecondsAt = 0;
+		timingScene = null;
+		timingRound = -1;
+		timingPeriod = null;
+		timingActive = false;
+		timingSeenAt = 0;
 	}
 
 	private int crew;
@@ -274,7 +368,7 @@ public final class StationClock {
 		} else if (LAIR_WARNING.equals(message)) {
 			lairRoundEnd = lairTimerEnd = now + 15_000;
 			entry.rounds().add(lairRoundEnd);
-		} else if (message.startsWith("Ye have taken aboard ")) {
+		} else if (message.startsWith("Ye have taken aboard ") || message.startsWith("Ye abandoned ")) {
 			int[] haul = ChatLog.lairHaul(message);
 			if (haul != null)
 				for (int i = 0; i < haul.length; i++) entry.haul()[i] += haul[i];
@@ -316,7 +410,8 @@ public final class StationClock {
 			recordEntries.put(now, entry);
 			arrivalVoyage = voyage;
 			arrivalAt = now;
-			resetRun();
+			// A delayed/initial chat-log read must not erase a round already seen in the client.
+			if (!("woodhallow".equals(voyage) && timingPeriod != null && now <= timingPeriod.start)) resetRun();
 			inDen = "woodhallow".equals(voyage);
 			var listener = onRecordArrival;
 			if (listener != null && Math.abs(System.currentTimeMillis() - now) < 120_000) listener.accept(voyage, now);
@@ -362,16 +457,22 @@ public final class StationClock {
 		if (sv.matches()) {
 			inDen = true;
 			Period last = periods.isEmpty() ? null : periods.get(periods.size() - 1);
+			if (last != null && last.clientRound >= 0 && last.chatStart == 0
+					&& now <= last.end && Math.abs(now - last.start) <= MATCH_MS) {
+				last.chatStart = now;
+				last.survivors = Integer.parseInt(sv.group(1));
+				last.crew = Integer.parseInt(sv.group(2));
+				last.lair = sv.group(3).startsWith("Plunder");
+				crew = Math.max(crew, last.crew);
+				return;
+			}
 			if (last != null && (!last.closed() || now < last.end)) return;
 			// Pirates who leave still count for the next pack.
 			crew = Math.max(crew, Integer.parseInt(sv.group(2)));
-			frayDeaths = 0;
-			elitesLeft = -1;
-			fraysDone++;
-			wolvesAtHalf = wolvesAtStart = wolvesLeft = -1;
-			wolvesChangedAt = 0;
+			beginStations();
 			Period p = new Period();
 			p.start = now;
+			p.chatStart = now;
 			p.survivors = Integer.parseInt(sv.group(1));
 			p.crew = Integer.parseInt(sv.group(2));
 			p.lair = sv.group(3).startsWith("Plunder");
@@ -389,7 +490,11 @@ public final class StationClock {
 				|| msg.equals("We've reached their lair! Almost done!")
 				|| msg.startsWith("The lair be plundered!") || msg.equals("The pack has overrun the crew! Ye flee back to the ship.")
 				|| msg.startsWith("The crew falls back") || msg.startsWith("Ye retreat")) {
-			if (!last.closed() || now < last.end) last.end = now;
+			if ((!"client".equals(last.timingSource) || now - last.clientObservedAt > CLIENT_STALE_MS)
+					&& (!last.closed() || now < last.end)) {
+				last.end = now;
+				last.timingSource = "chat";
+			}
 		}
 	}
 
@@ -412,7 +517,7 @@ public final class StationClock {
 	public synchronized Period lastEnded(long now) {
 		for (int i = periods.size() - 1; i >= 0; i--) {
 			Period p = periods.get(i);
-			if (p.closed() && p.end <= now + 5000) return copyOf(p);
+			if (p.closed() && p.end <= now + ("client".equals(p.timingSource) ? 0 : 5000)) return copyOf(p);
 		}
 		return null;
 	}
@@ -448,6 +553,13 @@ public final class StationClock {
 		copy.survivors = p.survivors;
 		copy.crew = p.crew;
 		copy.lair = p.lair;
+		copy.timingSource = p.timingSource;
+		copy.clientRound = p.clientRound;
+		copy.startObserved = p.startObserved;
+		copy.clientDeadline = p.clientDeadline;
+		copy.clientObservedAt = p.clientObservedAt;
+		copy.chatStart = p.chatStart;
+		copy.gameLogConfirmedAt = p.gameLogConfirmedAt;
 		return copy;
 	}
 }

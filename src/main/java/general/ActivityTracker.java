@@ -9,8 +9,8 @@ import java.util.List;
 
 /**
  * Times Woodhallow duty reports (only while "Score per minute" is on), from:
- *   - the chat log: when each station period starts and ends (StationClock), so a pirate on one
- *     station gets the whole period;
+ *   - the client scene's state and server-adjusted deadline (StationClock), with game-log
+ *     confirmation and chat fallback, so a pirate on one station gets the whole period;
  *   - this client's own game log: which puzzle the logged-in pirate entered and when (ownPuzzle,
  *     via RumbleClock), so your own split between Dnav and foraging is known;
  *   - the displayed duty report: each pirate's stations and scores.
@@ -97,6 +97,7 @@ public final class ActivityTracker {
 	private long sceneTrackingSince = Long.MAX_VALUE;
 	private Object scene;
 	private long nextSceneSearch;
+	private final ClientStationTiming clientTiming = new ClientStationTiming();
 
 	void setSelf(String pirate) {
 		String name = pirate == null ? "" : pirate;
@@ -176,6 +177,9 @@ public final class ActivityTracker {
 				if (now - lastAtWoodhallow > ARRIVAL_GAP_MS && onArrival != null)
 					onArrival.accept(lastAtWoodhallow == 0);
 				lastAtWoodhallow = now;
+				// Establish the round before recording any occupant or scene observations in this poll.
+				clientTiming.poll(scene, clock, now);
+				watchRound(now);
 				// Keep polling through frays: the first Baron haul can start before
 				// its drums-open message arrives on the independent chat-log thread.
 			}
@@ -308,6 +312,11 @@ public final class ActivityTracker {
 	private void watchRound(long now) {
 		if (clock == null) return;
 		StationClock.Period current = clock.current();
+		if (current != null && current.clientRound >= 0 && current.chatStart != current.start) {
+			// Client timing can upgrade a just-opened chat period before any report is scanned.
+			watchedRounds.remove(current.chatStart);
+			warnedRounds.remove(current.chatStart);
+		}
 		if (current != null && now >= current.start && (clock.expectedEnd(current) >= sceneTrackingSince
 				|| watchedRounds.containsKey(current.start))) {
 			watchedRounds.put(current.start, current);
@@ -407,6 +416,7 @@ public final class ActivityTracker {
 	/** Finds an active scene, including non-station scenes so they replace the last station scene. */
 	private Object findScene(Component component, int depth) throws ReflectiveOperationException {
 		if (component == null || !component.isDisplayable() || depth > 40) return null;
+		clientTiming.discoverClock(component);
 		Object fallback = null;
 		for (Field field : COMPONENT_FIELDS.get(component.getClass())) {
 			try {
@@ -470,8 +480,11 @@ public final class ActivityTracker {
 		List<BaronClock.Visit> baronActivity = List.of();
 		List<StationActivity> stationActivity = List.of();
 		List<SceneRead> sceneReads = List.of();
-		/** True when the period came from the chat log's station messages. */
+		/** True for a bounded station period (client, game log, or chat), rather than a scan-time estimate. */
 		public boolean timedToTimer;
+		public String timingSource = "chat";
+		public boolean startObserved = true;
+		public long clientDeadline, gameLogConfirmedAt;
 		public final List<Row> rows = new ArrayList<>();
 	}
 
@@ -515,18 +528,25 @@ public final class ActivityTracker {
 			period.start = clock.baron().start();
 			period.end = clock.baron().end() > 0 ? clock.baron().end() : now;
 			period.timedToTimer = true;
+			period.timingSource = "baron";
 		} else if (sp != null && sp.start > lastStationStart) {
 			period.start = sp.start;
 			period.end = Math.min(sp.end, now);
 			period.timedToTimer = true;
+			period.timingSource = sp.timingSource;
+			period.startObserved = sp.startObserved;
+			period.clientDeadline = sp.clientDeadline;
+			period.gameLogConfirmedAt = sp.gameLogConfirmedAt;
 			lastStationStart = sp.start;
 		} else {
 			// No station messages found (chat log missing?): from the last report, or the last 15 minutes, to now.
 			period.start = Math.max(lastEnd, now - 15 * 60_000L);
 			period.end = now;
+			period.timingSource = "estimated";
 		}
-		if (!baronHaul) period.end = Math.min(period.end, period.start + MAX_PERIOD_MS);
-		if (period.timedToTimer && !baronHaul) {
+		if (!baronHaul && ("chat".equals(period.timingSource) || "estimated".equals(period.timingSource)))
+			period.end = Math.min(period.end, period.start + MAX_PERIOD_MS);
+		if (period.timedToTimer && !baronHaul && "chat".equals(period.timingSource)) {
 			long expected = clock.duration(sp);
 			if (Math.abs(period.end - period.start - expected) <= SNAP_MS) period.end = period.start + expected;
 		}
@@ -554,7 +574,8 @@ public final class ActivityTracker {
 				long time = 0;
 				String timingIssue = "";
 				if (period.timedToTimer && code != 0) {
-					if (singleStation) time = period.end - period.start;
+					if (!period.startObserved) timingIssue = "Client tracking started during the round";
+					else if (singleStation) time = period.end - period.start;
 					else if (local) {
 						time = splitTime(ownStations, code, period);
 						if (time == 0) timingIssue = "Both puzzle entries were not observed in the game log";
